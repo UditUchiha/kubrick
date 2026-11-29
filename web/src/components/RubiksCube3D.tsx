@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CubeState, COLOR_HEX, createSolvedState, cubeSize } from '@/lib/cubeState';
@@ -22,8 +22,12 @@ interface Props {
   onMoveComplete?: () => void;
   /** Called with the 0-53 state index of a clicked sticker. Drags don't count. */
   onStickerClick?: (index: number) => void;
-  /** Called with the move a drag on a sticker asks for ("R", "U'"...). The caller animates it via `move`. */
-  onFaceTurn?: (move: string) => void;
+  /**
+   * Called with the move a drag on a sticker asks for ("R", "U'"...). The caller
+   * animates it via `move`, straight away so the layer carries on from where the
+   * drag left it. Return false to refuse it, and the layer springs back.
+   */
+  onFaceTurn?: (move: string) => boolean | void;
   /** Camera zoom: 1 frames the cube with room to orbit, larger fills more of the canvas. */
   zoom?: number;
 }
@@ -37,7 +41,7 @@ const CUBIES_PER_QUARTER = 1.5;
 // Past this fraction of a quarter, letting go finishes the turn; short of it the layer springs back.
 const TURN_COMMIT = 0.3;
 // How long a finished drag waits for the caller to play its move before springing back.
-const COMMIT_WAIT_MS = 250;
+const COMMIT_WAIT_MS = 500;
 const RETURN_MS = 180;
 const ORBIT_RAD_PER_PX = 0.008;
 const ORBIT_TILT_MAX = 1.2;
@@ -349,10 +353,14 @@ function CubeContent({
     canvas.style.cursor = hovered ? 'grab' : '';
   }, [hovered, grabCursor, canvas]);
 
-  useEffect(() => {
+  // Layout, not passive: when a move ends, the new state and the layer's reset
+  // must land in the same frame, or one frame shows the move applied twice.
+  useLayoutEffect(() => {
     if (move && MOVE_DEFS[move]) {
       const live = liveRef.current;
-      if (live?.phase === 'commit' && live.committed === move) {
+      // The released drag's own move: carry on from where the layer is, even if
+      // it had started to spring back, rather than snapping to 0 and replaying it.
+      if (live && live.committed === move) {
         startFromRef.current = Math.abs(live.progress);
         liveRef.current = null;
         onLiveEnd();
@@ -535,7 +543,9 @@ export default function RubiksCube3D({
       if (e.type !== 'pointercancel' && Math.abs(live.progress) >= TURN_COMMIT) {
         live.phase = 'commit';
         live.committed = live.progress > 0 ? live.move : inverseMove(live.move);
-        faceTurnRef.current?.(live.committed);
+        if (faceTurnRef.current?.(live.committed) === false) {
+          Object.assign(live, { phase: 'return', committed: null, returnFrom: live.progress });
+        }
       } else {
         live.phase = 'return';
         live.returnFrom = live.progress;

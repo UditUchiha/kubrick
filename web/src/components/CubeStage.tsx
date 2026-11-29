@@ -24,6 +24,15 @@ interface Anim {
   pop?: boolean;
 }
 
+const FACES = [['U', 'Up'], ['D', 'Down'], ['L', 'Left'], ['R', 'Right'], ['F', 'Front'], ['B', 'Back']] as const;
+// Row by row: clockwise, anticlockwise, half turn, so each column is one face.
+const PAD = (['', "'", '2'] as const).flatMap((suffix) =>
+  FACES.map(([f, name]) => ({
+    move: f + suffix,
+    title: `${name} face, ${suffix === '' ? 'clockwise' : suffix === "'" ? 'anticlockwise' : 'half turn'}`,
+  }))
+);
+
 const ICON = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2.5, 'aria-hidden': true } as const;
 
 /** One line of notation, with the moves already on the cube dimmed and the next one marked. */
@@ -69,6 +78,8 @@ export default function CubeStage() {
   const [touched, setTouched] = useState(false);
   // Once a sticker drag has worked, the hint has done its job.
   const [turned, setTurned] = useState(false);
+  // The move pad: every face turn as a key, for anyone who would rather tap than drag.
+  const [padOpen, setPadOpen] = useState(false);
 
   const line = solution ?? scramble;
   const pending = cursor < line.length;
@@ -161,23 +172,34 @@ export default function CubeStage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [solution, pending, undo, stepBack, stepForward]);
 
-  function onFaceTurn(move: string) {
-    if (busy) return;
-    setTurned(true);
+  /**
+   * Add a move the visitor made. Idle, it starts at once: a drag's layer is
+   * already part-turned and must carry straight on. While moves are playing, a
+   * key press queues behind them, but a drag is refused (false) and springs back.
+   */
+  function addMove(move: string, fromDrag: boolean): boolean {
+    if (thinking || (solution && busy) || (fromDrag && busy)) return false;
     setNote(null);
     setMoveMs(MOVE_MS.turn);
+    setPlaying(true);
     if (!solution) {
       setScramble((s) => [...s, move]);
-      setPlaying(true);
-      return;
+    } else {
+      // Turning mid-solution: the readout should still say how the cube got here.
+      // From solved, the history cancels out, so a turn starts a fresh scramble.
+      const before = solved ? [] : history;
+      setScramble([...before, move]);
+      setSolution(null);
+      setCursor(before.length);
     }
-    // Turning mid-solution: the readout should still say how the cube got here.
-    // From solved, the history cancels out, so a turn starts a fresh scramble.
-    const before = solved ? [] : history;
-    setScramble([...before, move]);
-    setSolution(null);
-    setCursor(before.length);
-    setPlaying(true);
+    if (!busy) run({ move, dir: 1 });
+    return true;
+  }
+
+  function onFaceTurn(move: string) {
+    const took = addMove(move, true);
+    if (took) setTurned(true);
+    return took;
   }
 
   async function solve() {
@@ -234,7 +256,7 @@ export default function CubeStage() {
         <div className="stage-intro">
           <h1 className="stage-headline mono font-bold text-fg">Turn it. Kubrick will turn it back.</h1>
           <p
-            className={clsx('mt-3 sm:mt-4 max-w-[34ch] text-sm sm:text-base leading-relaxed transition-opacity duration-500', turned && 'opacity-0')}
+            className={clsx('mt-3 sm:mt-4 max-w-[34ch] text-sm sm:text-base leading-relaxed transition-opacity duration-500', turned && 'opacity-0', padOpen && 'hidden')}
             style={{ color: 'var(--muted)' }}
           >
             Drag a sticker to turn its face. Drag anywhere else to spin the cube.
@@ -261,6 +283,23 @@ export default function CubeStage() {
         </div>
 
         <div className="relative z-10 stage-readout">
+          {padOpen && (
+            <div role="group" aria-label="Face turns" className="pointer-events-auto mb-2 grid grid-cols-6 gap-1">
+              {PAD.map(({ move, title }) => (
+                <button
+                  key={move}
+                  type="button"
+                  onClick={() => addMove(move, false)}
+                  disabled={thinking || (!!solution && busy)}
+                  title={title}
+                  aria-label={title}
+                  className="key mono h-8 sm:h-9 text-xs sm:text-sm"
+                >
+                  {move}
+                </button>
+              ))}
+            </div>
+          )}
           <dl className="mono text-xs sm:text-sm leading-relaxed">
             <div className="rule-b py-2 grid grid-cols-[8ch_1fr] gap-3">
               <dt style={{ color: 'var(--muted)' }}>scramble</dt>
@@ -284,6 +323,15 @@ export default function CubeStage() {
                 <span className="text-fg tabular-nums">{pad(cursor)} / {pad(line.length)}</span>
                 <span role="status" style={{ color: 'var(--muted)' }}>{phase}</span>
                 <span className="ml-auto flex gap-1 pointer-events-auto">
+                  <button
+                    type="button"
+                    onClick={() => setPadOpen((v) => !v)}
+                    aria-pressed={padOpen}
+                    title="Show a key for every face turn"
+                    className={clsx('key px-3 h-8 text-xs', padOpen && 'key-down')}
+                  >
+                    Moves
+                  </button>
                   {solution && solution.length > 0 && (
                     <>
                       <button type="button" onClick={stepBack} disabled={busy || cursor === 0} aria-label="Previous move" className="key w-8 h-8 inline-flex items-center justify-center">

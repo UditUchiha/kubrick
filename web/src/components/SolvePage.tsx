@@ -627,7 +627,7 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
                   animDuration={250}
                   onMoveComplete={finishTurn}
                   onStickerClick={inputTab === 'manual' && !busy ? paintSticker : undefined}
-                  onFaceTurn={canTurn ? (m) => { if (!turning) setTurning(m); } : undefined}
+                  onFaceTurn={canTurn ? (m) => { if (turning) return false; setTurning(m); return true; } : undefined}
                 />
               </div>
             </>
