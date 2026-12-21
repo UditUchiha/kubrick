@@ -61,6 +61,17 @@ function startSolver() {
       stdoutBuffer = stdoutBuffer.slice(newlineIdx + 1);
       if (!line) continue;
 
+      // Keep the bounded trace on its request and out of the logs.
+      if (line.startsWith('TRACE:')) {
+        if (pendingRequest) {
+          try {
+            pendingRequest.trace = JSON.parse(line.slice('TRACE:'.length));
+          } catch {
+            log('[WARNING] Unparseable solver trace');
+          }
+        }
+        continue;
+      }
       log(`[solver stdout] ${line}`);
 
       // STATS: precedes the answer for the same request; only SOLUTION: or
@@ -75,11 +86,11 @@ function startSolver() {
       }
 
       if (pendingRequest) {
-        const { resolve, timer, reqId, stats } = pendingRequest;
+        const { resolve, timer, reqId, stats, trace } = pendingRequest;
         clearTimeout(timer);
         pendingRequest = null;
         log(`[req #${reqId}] Got response from solver`);
-        resolve({ line, stats: stats || null });
+        resolve({ line, stats: stats || null, trace });
         drainQueue();
       } else {
         log(`[WARNING] Solver output with no pending request: ${line}`);
@@ -194,11 +205,15 @@ app.get('/health', (_req, res) => {
 
 app.post('/api/solve', async (req, res) => {
   // mode: "optimal" (default, Korf IDA*) or "fast" (two-phase, ~22 moves, any depth).
-  const { cubeState, mode = 'optimal' } = req.body || {};
+  const { cubeState, mode = 'optimal', trace: traced = false } = req.body || {};
   log(`POST /api/solve - mode=${mode} cubeState=${cubeState}`);
 
   if (mode !== 'optimal' && mode !== 'fast') {
     return res.status(400).json({ success: false, error: 'mode must be "optimal" or "fast"' });
+  }
+
+  if (typeof traced !== 'boolean' || (traced && mode !== 'optimal')) {
+    return res.status(400).json({ success: false, error: 'Trace is only available for the shortest-solution solver' });
   }
 
   if (!cubeState || typeof cubeState !== 'string') {
@@ -213,19 +228,20 @@ app.post('/api/solve', async (req, res) => {
 
   try {
     const start = Date.now();
-    const { line, stats } = await sendToSolver((mode === 'fast' ? 'FAST ' : '') + cubeState.toUpperCase());
+    const prefix = traced ? 'TRACE ' : mode === 'fast' ? 'FAST ' : 'OPTIMAL ';
+    const { line, stats, trace } = await sendToSolver(prefix + cubeState.toUpperCase());
     const elapsed = Date.now() - start;
 
     if (line.startsWith('ERROR:')) {
       const message = line.slice('ERROR:'.length).trim();
       log(`Solve failed (${elapsed}ms): ${message}`);
-      return res.status(400).json({ success: false, error: message, stats });
+      return res.status(400).json({ success: false, error: message, stats, ...(traced && { trace: trace ?? null }) });
     }
 
     const solutionStr = line.startsWith('SOLUTION:') ? line.slice('SOLUTION:'.length).trim() : line.trim();
     const moves = solutionStr ? solutionStr.split(/\s+/).filter(Boolean) : [];
     log(`Solved in ${elapsed}ms - ${moves.length} moves: ${solutionStr}`);
-    res.json({ success: true, moves, moveCount: moves.length, elapsedMs: elapsed, stats });
+    res.json({ success: true, moves, moveCount: moves.length, elapsedMs: elapsed, stats, ...(traced && { trace: trace ?? null }) });
   } catch (err) {
     log(`Solve error: ${err.message}`);
     const status =

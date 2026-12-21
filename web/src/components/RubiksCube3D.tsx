@@ -86,7 +86,7 @@ const FACE_COLORS = [
 ];
 
 const CUBIE_SPACING = 1.05;
-const STICKER_OFFSET = 0.5005; // just clear of the cubie face, avoids z-fighting
+const STICKER_OFFSET = 0.503; // Keep stickers clear of the cubie faces even at grazing angles.
 
 /*
  * One rounded-square sticker geometry and one material per colour, shared by
@@ -436,7 +436,7 @@ function CubeContent({
   return (
     // A fixed tilt reads as a cube rather than a flat grid of squares. Scaled
     // so a 2x2 fills the same space as a 3x3.
-    <group ref={spinRef} rotation={[0.18, 0.5, 0]} scale={3 / n}>
+    <group ref={spinRef} rotation={[0.1, -0.1, 0]} scale={3 / n}>
       <group ref={layerRef}>{turning.map(render)}</group>
       <group>{still.map(render)}</group>
     </group>
@@ -585,7 +585,7 @@ export default function RubiksCube3D({
       aria-label="3D Rubik's Cube"
     >
       <Canvas
-        camera={{ position: CAMERA_POSITION.map((c) => c / zoom) as [number, number, number], fov: 42 }}
+        camera={{ position: CAMERA_POSITION.map((c) => c / zoom) as [number, number, number], fov: 42, near: 0.5, far: 60 }}
         // Uncapped device pixel ratio renders 9x the pixels on a 3x phone
         // screen for no visible gain.
         dpr={[1, 2]}

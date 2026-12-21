@@ -23,38 +23,19 @@ type InputTab = 'manual' | 'notation' | 'camera' | 'upload';
 type SolveMode = 'fast' | 'fast-cpp' | 'optimal' | 'beginner';
 const usesBackend = (m: SolveMode) => m === 'optimal' || m === 'fast-cpp';
 
-// What each solver is and what it is built on, shown under the picker and in
-// "How these solvers work".
-const SOLVERS: Record<SolveMode, { label: string; blurb: string; runs: string; result: string; how: string }> = {
-  fast: {
-    label: 'Instant',
-    blurb: "Kociemba's two-phase algorithm from the open-source cubejs library, running in your browser. No server, works offline.",
-    runs: 'Your browser (Web Worker)',
-    result: '~21 moves in ~0.1 s, any scramble',
-    how: 'Phase 1 searches until the cube only needs U, D and half turns of the other faces; phase 2 finishes it using just those moves. Splitting it in two keeps each search small enough to be near-instant.',
-  },
-  'fast-cpp': {
-    label: 'Fast',
-    blurb: 'The same two-phase algorithm, written from scratch in C++ for this project and run on the server.',
-    runs: 'C++ on the server',
-    result: '~22 moves; ~35 ms of search plus the network trip',
-    how: "Same two phases as Instant, but every table and search is this project's own C++, built on the same cube model as the Optimal solver. Every solution is replayed on that model before it is sent.",
-  },
-  optimal: {
-    label: 'Optimal',
-    blurb: "Korf's IDA* search in C++ on the server: provably the fewest moves. Slows down steeply on deep scrambles.",
-    runs: 'C++ on the server, all CPU cores',
-    result: 'Fewest possible moves (at most 20); seconds to minutes',
-    how: 'Iterative-deepening A*: a depth-first search whose move budget grows by one each round. Three precomputed pattern databases (88M corner states, 2 x 42.6M edge states) give a lower bound on the moves left, so hopeless branches are cut early.',
-  },
-  beginner: {
-    label: 'Beginner',
-    blurb: 'Layer by layer, the way people learn to solve it: about 150 moves in seven named stages you can follow on a real cube.',
-    runs: 'Your browser',
-    result: '~150 moves, split into stages',
-    how: 'White cross, white corners, middle layer, then the yellow side in four steps (cross, edges, corner positions, corner twists), each with a few memorable algorithms. Long, but every stage is something a person can learn.',
-  },
+const SOLVERS: Record<SolveMode, { label: string; blurb: string }> = {
+  fast: { label: 'Instant', blurb: 'A short solution in your browser using two-phase search.' },
+  'fast-cpp': { label: 'Two-phase (server)', blurb: 'Run Kubrick’s C++ two-phase solver on the server.' },
+  optimal: { label: 'Shortest solution', blurb: 'Find the fewest possible moves. Deep scrambles can exceed the server’s time limit.' },
+  beginner: { label: 'Beginner', blurb: 'Follow seven named stages to solve the cube layer by layer.' },
 };
+const MODES: SolveMode[] = ['fast', 'beginner', 'optimal', 'fast-cpp'];
+const INPUTS: { value: InputTab; label: string }[] = [
+  { value: 'manual', label: 'Paint' },
+  { value: 'notation', label: 'Notation' },
+  { value: 'camera', label: 'Camera' },
+  { value: 'upload', label: 'Photos' },
+];
 
 // What the IDA* backend reports about its search (see solver_api.cpp).
 type SearchStats = {
@@ -68,39 +49,7 @@ type SolveResult =
 
 const formatMs = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 
-// Scramble length is not solution length: any cube is at most 20 moves from
-// solved (God's number) however long the scramble, so 25 costs nothing - a
-// random-move scramble that long just lands on a typical ~18-move-deep state.
 const MAX_SHUFFLE_DEPTH = 25;
-// Depth past which the *optimal* backend gets slow. Fast mode does not care.
-const SLOW_SHUFFLE_DEPTH = 13;
-
-const LOADING_MESSAGES = [
-  'connecting to solver',
-  'waking up server',
-  'loading pattern database',
-  'solving',
-];
-
-/** One engraved row of the readout table. */
-function Readout({ label, children, last }: { label: string; children: React.ReactNode; last?: boolean }) {
-  return (
-    <div className={`grid grid-cols-[8ch_1fr] gap-3 px-4 py-2.5 sm:px-5 ${last ? '' : 'rule-b'}`}>
-      <dt style={{ color: 'var(--muted)' }}>{label}</dt>
-      <dd className="text-fg min-w-0 break-words">{children}</dd>
-    </div>
-  );
-}
-
-/** A labelled control row inside the input panel. */
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span className="mono text-xs w-[8ch]" style={{ color: 'var(--muted)' }}>{label}</span>
-      {children}
-    </div>
-  );
-}
 
 export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   const puzzle = getPuzzle(puzzleId)!;
@@ -112,9 +61,9 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   // Which solver's result the player shows, once both have run.
   const [shown, setShown] = useState<SolveMode>('fast');
   const [comparing, setComparing] = useState(false);
+  const [compareMode, setCompareMode] = useState<SolveMode>('beginner');
   const cubeGenRef = useRef(0);
   const [errorMsg, setErrorMsg] = useState('');
-  const [loadingMsgIdx, setLoadingMsgIdx] = useState(0);
   const [slowLoad, setSlowLoad] = useState(false);
   // Defaults to 12 so Optimal mode (cost ~5-8x per extra move) still returns;
   // Fast mode handles any depth.
@@ -128,9 +77,12 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   const [notation, setNotation] = useState('');
   const [notationError, setNotationError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [shareUrl, setShareUrl] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   // A layer being turned by dragging a sticker on the 3D preview; applied to
   // the state once the animation finishes.
+  const [movesCopied, setMovesCopied] = useState(false);
+  const [showMoves, setShowMoves] = useState(false);
   const [turning, setTurning] = useState<string | null>(null);
   const resultRef = useRef<HTMLElement>(null);
   const reduced = useReducedMotion();
@@ -188,21 +140,13 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
     fetch(`${backendUrl}/health`).catch(() => {});
   }, [mode]);
 
-  // Cycle loading messages; flag slow load after 8s
   useEffect(() => {
-    if (solveStatus !== 'loading') {
-      setSlowLoad(false);
-      return;
-    }
-    const msgInterval = setInterval(() => {
-      setLoadingMsgIdx((i) => Math.min(i + 1, LOADING_MESSAGES.length - 1));
-    }, 5000);
-    const slowTimer = setTimeout(() => setSlowLoad(true), 8000);
-    return () => {
-      clearInterval(msgInterval);
-      clearTimeout(slowTimer);
-    };
+    if (solveStatus !== 'loading') return;
+    const timer = setTimeout(() => setSlowLoad(true), 8000);
+    return () => clearTimeout(timer);
   }, [solveStatus]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   function finishTurn() {
     if (!turning) return;
@@ -226,11 +170,16 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
     setNotation(nextNotation);
     setNotationError('');
     setValidationErrors([]);
+    setScanNotes([]);
     // Results belong to one cube. Bumping the generation also drops any solve
     // still in flight for the previous cube when it lands.
     cubeGenRef.current++;
+    abortRef.current?.abort();
     setResults({});
-    if (solveStatus !== 'loading') setSolveStatus('idle');
+    setCopied(false);
+    setShareUrl('');
+    setComparing(false);
+    setSolveStatus('idle');
   }
 
   // A scan that failed validation still lands here, so it can be fixed by hand.
@@ -242,6 +191,7 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   }
 
   function handleShuffle() {
+    setInputTab('manual');
     const { state, moves } = puzzle.generateScramble(shuffleDepth);
     handleStateChange(state, moves.join(' '));
     setScanNotes([]);
@@ -258,19 +208,36 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   }
 
   async function handleCopyLink() {
+    const url = `${location.origin}/solve/${puzzle.id}?s=${serialize(cubeState)}`;
+    const gen = cubeGenRef.current;
     try {
-      await navigator.clipboard.writeText(`${location.origin}/solve/${puzzle.id}?s=${serialize(cubeState)}`);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      await navigator.clipboard.writeText(url);
+      if (gen === cubeGenRef.current) setCopied(true);
     } catch {
-      // Clipboard is blocked outside secure contexts; nothing useful to show.
+      if (gen === cubeGenRef.current) setShareUrl(url);
+    }
+  }
+
+  async function handleCopyMoves() {
+    try {
+      await navigator.clipboard.writeText(solution.join(' '));
+      setMovesCopied(true);
+    } catch {
+      setShowMoves(true);
     }
   }
 
   function handleCancel() {
+    cubeGenRef.current++;
     abortRef.current?.abort();
     setSolveStatus('idle');
-    setLoadingMsgIdx(0);
+    setComparing(false);
+  }
+
+  function cancelComparison() {
+    cubeGenRef.current++;
+    abortRef.current?.abort();
+    setComparing(false);
   }
 
   // Never throws. Returns null only when the request was cancelled.
@@ -330,12 +297,15 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
     setScanNotes([]);
     const { valid, errors } = puzzle.validate(cubeState);
     if (!valid) {
+      setInputTab('manual');
       setValidationErrors(errors);
       return;
     }
     setValidationErrors([]);
     setSolveStatus('loading');
-    setLoadingMsgIdx(0);
+    setSlowLoad(false);
+    setMovesCopied(false);
+    setShowMoves(false);
     setResults({});
 
     const gen = cubeGenRef.current;
@@ -344,6 +314,7 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
 
     setResults({ [mode]: result });
     setShown(mode);
+    setCompareMode(mode === 'beginner' ? 'fast' : 'beginner');
     if ('error' in result) {
       setErrorMsg(result.error);
       setSolveStatus('error');
@@ -352,395 +323,229 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
     }
   }
 
-  // Solve the same cube with the other solver, to put the two side by side.
   async function handleCompare() {
-    const other = compareTarget(shown, results);
     const gen = cubeGenRef.current;
     setComparing(true);
-    const result = await solveWith(other);
+    const result = await solveWith(nextComparison);
+    if (gen !== cubeGenRef.current) return;
     setComparing(false);
-    if (!result || gen !== cubeGenRef.current) return;
-    setResults((prev) => ({ ...prev, [other]: result }));
+    if (!result) return;
+    setResults((prev) => ({ ...prev, [nextComparison]: result }));
   }
 
-  const validity = validationErrors.length > 0 ? `invalid, ${validationErrors.length} ${validationErrors.length === 1 ? 'problem' : 'problems'}` : 'valid';
-  const tables = solverStatus === 'ready' ? 'ready' : solverStatus === 'unavailable' ? 'unavailable' : 'building';
   const busy = solveStatus === 'loading';
-  // Dragging a sticker turns a layer; only wired for the 3x3 the drag maths covers.
-  const canTurn = n === 3 && inputTab === 'manual' && !busy;
+  const locked = busy || comparing || turning !== null;
+  const canEdit = inputTab === 'manual' && !locked;
+  const inputOptions = puzzle.scan ? INPUTS : INPUTS.slice(0, 2);
+  const ready = mode !== 'fast' || solverStatus === 'ready';
+  const availableComparisons = MODES.filter((method) => method !== shown);
+  const nextComparison = compareMode === shown ? availableComparisons.find((method) => !results[method]) ?? availableComparisons[0] : compareMode;
+  const comparisonResult = results[nextComparison];
+
+  function selectResult(method: SolveMode) {
+    setShown(method);
+    setMovesCopied(false);
+    setShowMoves(false);
+  }
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <>
       <Header />
-      <h1 className="sr-only">Solve your cube</h1>
-
-      <div className="flex-1 max-w-6xl mx-auto w-full px-3 py-4 sm:px-6 sm:py-8 grid gap-4 sm:gap-6 lg:grid-cols-2 items-start">
-
-        {/* ── Input panel ─────────────────────────────────────────────────── */}
-        {/* min-w-0: otherwise the grid item takes the cube net's intrinsic width
-            and the net measures itself against that, never shrinking on phones. */}
-        <section className="bezel flex flex-col min-w-0" aria-label="Cube input">
-          <div className="rule-b px-4 py-3 sm:px-5 flex flex-col gap-3">
-            <Row label="puzzle">
-              <nav aria-label="Puzzle" className="flex gap-1">
-                {PUZZLES.map((p) => (
-                  <Link
-                    key={p.id}
-                    href={`/solve/${p.id}`}
-                    aria-current={p.id === puzzle.id ? 'page' : undefined}
-                    className={clsx('key px-3 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm', p.id === puzzle.id && 'key-down')}
-                  >
-                    {p.name}
-                  </Link>
-                ))}
-              </nav>
-            </Row>
-            <Row label="input">
-              <SegmentedControl
-                label="Input method"
-                value={inputTab}
-                onChange={setInputTab}
-                options={[
-                  { value: 'manual' as InputTab, label: 'paint' },
-                  { value: 'notation' as InputTab, label: 'notation' },
-                  ...(puzzle.scan ? [
-                    { value: 'camera' as InputTab, label: 'camera' },
-                    { value: 'upload' as InputTab, label: 'photos' },
-                  ] : []),
-                ]}
-              />
-            </Row>
+      <main className="page-width workspace-page">
+        <div className="page-heading">
+          <div>
+            <h1>Solve your cube</h1>
+            <p>Enter your stickers or scramble, then follow the solution one turn at a time.</p>
           </div>
+          <nav aria-label="Cube size" className="puzzle-switch">
+            {PUZZLES.map((p) => (
+              <Link key={p.id} href={`/solve/${p.id}`} aria-current={p.id === puzzle.id ? 'page' : undefined}
+                className={clsx('key action', p.id === puzzle.id && 'key-down')}>
+                {p.layers}×{p.layers}
+              </Link>
+            ))}
+          </nav>
+        </div>
 
-          <div className="px-4 py-4 sm:px-5 sm:py-5 min-h-[300px]">
-            {inputTab === 'manual' && (
-              <ManualColorPicker
-                state={cubeState}
-                onChange={handleStateChange}
-                activeColor={activeColor}
-                onActiveColorChange={setActiveColor}
-              />
-            )}
-            {inputTab === 'notation' && (
-              <div className="flex flex-col gap-3">
-                <label htmlFor="notation" className="text-sm" style={{ color: 'var(--muted)' }}>
-                  Scramble from a solved cube, in face-turn notation (U L F R B D, with &apos; or 2).
-                </label>
-                <textarea
-                  id="notation"
-                  value={notation}
-                  onChange={(e) => { setNotation(e.target.value); setNotationError(''); }}
-                  placeholder="R U R' U' F2 D L2 B'"
-                  rows={4}
-                  spellCheck={false}
-                  className="key w-full p-3 font-mono text-sm text-left"
-                />
-                {notationError && (
-                  <p role="alert" className="text-sm text-red-600 dark:text-red-400">{notationError}</p>
+        <div className="workspace-grid">
+          <section className="bezel input-panel" aria-labelledby="input-title">
+            <div className="workspace-panel-heading">
+              <h2 id="input-title">Cube input</h2>
+              <button type="button" onClick={handleShuffle} disabled={locked} className="key action">Random scramble</button>
+            </div>
+            <fieldset disabled={locked} className="input-fields">
+              <SegmentedControl label="Input method" value={inputTab} onChange={setInputTab} options={inputOptions} stretch />
+              <div className="input-body">
+                {inputTab === 'manual' && (
+                  <ManualColorPicker state={cubeState} onChange={handleStateChange}
+                    activeColor={activeColor} onActiveColorChange={setActiveColor} />
                 )}
-                <button onClick={handleApplyNotation} className="key self-start px-4 py-2 text-sm">
-                  Apply scramble
-                </button>
-              </div>
-            )}
-            {inputTab === 'camera' && (
-              <WebcamScanner onComplete={handleScanned} onCancel={() => setInputTab('manual')} />
-            )}
-            {inputTab === 'upload' && <ImageUpload onComplete={handleScanned} />}
-          </div>
-
-          {inputTab === 'manual' && scanNotes.length > 0 && (
-            <div className="rule-t px-4 py-3 sm:px-5 text-sm">
-              <p className="mono text-xs mb-1.5 text-amber-700 dark:text-amber-400">scan corrected</p>
-              <ul className="flex flex-col gap-1 list-disc ml-5">
-                {scanNotes.map((note, i) => <li key={i}>{note}</li>)}
-              </ul>
-            </div>
-          )}
-
-          {inputTab === 'manual' && validationErrors.length > 0 && (
-            <div className="rule-t px-4 py-3 sm:px-5 text-sm" role="alert">
-              <p className="mono text-xs mb-1.5 text-red-600 dark:text-red-400">this cube cannot exist</p>
-              <ul className="flex flex-col gap-1 list-disc ml-5">
-                {validationErrors.map((e, i) => <li key={i}>{e}</li>)}
-              </ul>
-            </div>
-          )}
-
-          {inputTab === 'manual' && (
-            <div className="rule-t px-4 py-4 sm:px-5 flex flex-col gap-3">
-              {/* Paint then Solve is the common path; the defaults suit it, so the knobs wait here. */}
-              <details className="group">
-                <summary className="cursor-pointer select-none flex flex-wrap items-center gap-x-4 gap-y-1 mono text-xs">
-                  <span className="w-[8ch]" style={{ color: 'var(--muted)' }}>options</span>
-                  <span className="text-fg">
-                    {puzzle.optimalBackend ? `${SOLVERS[mode].label.toLowerCase()} solver` : puzzle.name}
-                  </span>
-                  <span style={{ color: 'var(--muted)' }}>
-                    <span className="group-open:hidden">scramble, solver, how they work</span>
-                    <span className="hidden group-open:inline">hide</span>
-                  </span>
-                </summary>
-                <div className="mt-3 flex flex-col gap-3">
-                  <Row label="scramble">
-                    <label htmlFor="shuffle-depth" className="sr-only">Scramble depth</label>
-                    <input
-                      id="shuffle-depth"
-                      type="number"
-                      min={1}
-                      max={MAX_SHUFFLE_DEPTH}
-                      value={shuffleDepth}
-                      onChange={(e) =>
-                        setShuffleDepth(Math.max(1, Math.min(MAX_SHUFFLE_DEPTH, Number(e.target.value) || 1)))
-                      }
-                      disabled={busy}
-                      className="key w-14 py-1.5 text-center text-sm
-                        [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
-                    <span className="mono text-xs" style={{ color: 'var(--muted)' }}>moves</span>
-                    <button
-                      onClick={handleShuffle}
-                      disabled={busy}
-                      title={shuffleDepth >= SLOW_SHUFFLE_DEPTH ? `Depth ${shuffleDepth} can take 10-30 s in Optimal mode` : `Scramble ${shuffleDepth} moves`}
-                      className="key px-3 py-1.5 text-xs sm:text-sm"
-                    >
-                      Scramble
-                    </button>
-                  </Row>
-
-                  {!puzzle.optimalBackend && (
-                    <p className="text-xs" style={{ color: 'var(--muted)' }}>{puzzle.solverBlurb}</p>
-                  )}
-
-                  {puzzle.optimalBackend && (
-                    <>
-                      <Row label="solver">
-                        <SegmentedControl
-                          label="Solver"
-                          value={mode}
-                          onChange={setMode}
-                          disabled={busy}
-                          options={(['fast', 'fast-cpp', 'optimal', 'beginner'] as SolveMode[]).map((m) => ({ value: m, label: SOLVERS[m].label.toLowerCase() }))}
-                        />
-                      </Row>
-                      <p className="text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-                        {SOLVERS[mode].blurb}
-                        {mode === 'optimal' && ` Past ${SLOW_SHUFFLE_DEPTH} scramble moves it may time out.`}
-                      </p>
-                      <SolverGuide />
-                    </>
-                  )}
-                </div>
-              </details>
-
-              {/* Outside the options, so a dead solver is never hidden behind a closed disclosure. */}
-              {puzzle.optimalBackend && mode === 'fast' && solverStatus === 'unavailable' && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  Your browser cannot run the in-page solver. Pick Fast or Optimal under options.
-                </p>
-              )}
-
-              <button
-                onClick={handleSolve}
-                disabled={busy || (mode === 'fast' && solverStatus !== 'ready')}
-                className="key key-primary w-full py-3 text-sm sm:text-base mt-1"
-              >
-                {busy
-                  ? (usesBackend(mode) ? LOADING_MESSAGES[loadingMsgIdx] : 'solving')
-                  : mode === 'fast' && solverStatus !== 'ready'
-                  ? 'preparing solver'
-                  : 'Solve'}
-              </button>
-
-              {busy && usesBackend(mode) && (
-                <button onClick={handleCancel} className="key w-full py-2 text-sm">
-                  Cancel
-                </button>
-              )}
-
-              {slowLoad && usesBackend(mode) && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  The server is waking up. The first request can take up to 45 s.
-                </p>
-              )}
-
-              {solveStatus === 'error' && (
-                <p className="text-sm text-red-600 dark:text-red-400" role="alert">{errorMsg}</p>
-              )}
-
-              {/* A timed-out optimal search still says how far it got. */}
-              {solveStatus === 'error' && shownResult?.stats && (
-                <SearchReport stats={shownResult.stats} />
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* ── Cube and readouts ───────────────────────────────────────────── */}
-        <section ref={resultRef} className="bezel flex flex-col min-w-0 scroll-mt-16" aria-label="Cube and solution">
-          {solveStatus === 'solved' ? (
-            <>
-              <div className="rule-b px-4 py-3 sm:px-5 mono text-xs flex flex-wrap items-center gap-x-4 gap-y-2">
-                <span style={{ color: 'var(--muted)' }}>solution</span>
-                {solution.length === 0 && <span>already solved, nothing to do</span>}
-                <button onClick={handleCopyLink} title="Copy a link to this cube" className="key ml-auto px-2.5 py-1 text-xs">
-                  {copied ? 'copied' : 'copy link'}
-                </button>
-              </div>
-              <div className="px-4 py-4 sm:px-5 sm:py-5 flex flex-col gap-4">
-                {puzzle.optimalBackend && shown !== 'beginner' && solution.length > 0 && (
-                  <CompareStrip
-                    results={results}
-                    shown={shown}
-                    comparing={comparing}
-                    canRunFast={solverStatus === 'ready'}
-                    onShow={setShown}
-                    onCompare={handleCompare}
-                  />
-                )}
-                {solution.length === 0 ? (
-                  <div className="h-[280px] sm:h-[360px]">
-                    <RubiksCube3D fill interactive state={cubeState} />
+                {inputTab === 'notation' && (
+                  <div className="flex flex-col gap-3">
+                    <label htmlFor="notation" className="text-sm text-muted">
+                      Enter turns starting from a solved cube. Use U, L, F, R, B or D, with &apos; for a counterclockwise turn or 2 for a half turn.
+                    </label>
+                    <textarea id="notation" value={notation}
+                      onChange={(event) => { setNotation(event.target.value); setNotationError(''); }}
+                      placeholder="R U R' U' F2" rows={4} spellCheck={false} className="form-field mono w-full" />
+                    {notationError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{notationError}</p>}
+                    <button type="button" onClick={handleApplyNotation} className="key self-start action">Apply scramble</button>
                   </div>
-                ) : (
-                  <SolutionPlayer
-                    initialState={cubeState}
-                    moves={solution}
-                    stages={shownResult && 'moves' in shownResult ? shownResult.stages : undefined}
-                  />
                 )}
-                {shownResult?.stats && <SearchReport stats={shownResult.stats} />}
+                {inputTab === 'camera' && <WebcamScanner onComplete={handleScanned} onCancel={() => setInputTab('manual')} />}
+                {inputTab === 'upload' && <ImageUpload onComplete={handleScanned} />}
               </div>
-            </>
-          ) : (
-            <>
-              <div className="rule-b px-4 py-3 sm:px-5 mono text-xs flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span style={{ color: 'var(--muted)' }}>your cube</span>
-                <span>{inputTab === 'manual' ? (n === 3 ? 'drag a sticker to turn its layer, click to paint' : 'click a sticker to paint') : 'drag to orbit'}</span>
+              {scanNotes.length > 0 && inputTab === 'manual' && (
+                <div className="feedback-box text-amber-800 dark:text-amber-300" role="status">
+                  <strong>Check the scan adjustments</strong>
+                  <ul>{scanNotes.map((note) => <li key={note}>{note}</li>)}</ul>
+                </div>
+              )}
+            </fieldset>
+            {validationErrors.length > 0 && (
+              <div className="feedback-box workspace-feedback text-red-700 dark:text-red-300" role="alert">
+                <strong>Check your cube</strong>
+                <ul>{validationErrors.map((error, i) => <li key={i}>{error}</li>)}</ul>
               </div>
-              <div className={`h-[280px] sm:h-[360px] ${busy ? 'opacity-50' : ''}`}>
-                <RubiksCube3D
-                  fill
-                  interactive
-                  state={cubeState}
-                  move={turning}
-                  animDuration={250}
-                  onMoveComplete={finishTurn}
-                  onStickerClick={inputTab === 'manual' && !busy ? paintSticker : undefined}
-                  onFaceTurn={canTurn ? (m) => { if (turning) return false; setTurning(m); return true; } : undefined}
-                />
+            )}
+            {inputTab === 'manual' && <div className="solver-options">
+              <div className="solve-method-row">
+                {puzzle.optimalBackend && <div>
+                  <label className="field-label" htmlFor="solver-method">Solving method</label>
+                  <select id="solver-method" className="form-field" value={mode} disabled={locked}
+                    onChange={(event) => setMode(event.target.value as SolveMode)} aria-describedby="method-description">
+                    {MODES.map((method) => <option key={method} value={method}>{SOLVERS[method].label}</option>)}
+                  </select>
+                </div>}
+                <button type="button" onClick={handleSolve} disabled={locked || !ready} className="key key-primary action">
+                  {busy ? 'Finding solution…' : !ready ? (solverStatus === 'unavailable' ? 'Solver unavailable' : 'Preparing solver…') : 'Find solution'}
+                </button>
               </div>
-            </>
-          )}
+              <p id="method-description" className="text-sm text-muted">
+                {puzzle.optimalBackend ? SOLVERS[mode].blurb : 'The 2×2 solver finds the shortest sequence in your browser.'}
+              </p>
+              <details className="scramble-settings">
+                <summary>Scramble settings</summary>
+                <label htmlFor="shuffle-depth">Random turns</label>
+                <input id="shuffle-depth" type="number" min={1} max={MAX_SHUFFLE_DEPTH} value={shuffleDepth}
+                  disabled={locked} className="form-field"
+                  onChange={(event) => setShuffleDepth(Math.max(1, Math.min(MAX_SHUFFLE_DEPTH, Math.trunc(Number(event.target.value)) || 1)))} />
+              </details>
+              {busy && usesBackend(mode) && <button type="button" onClick={handleCancel} className="key action justify-self-start">Cancel</button>}
+              {!ready && solverStatus === 'unavailable' && (
+                <p className="text-sm text-amber-800 dark:text-amber-300" role="status">
+                  {puzzle.optimalBackend ? 'The browser solver could not start. Try Beginner or a server method.' : 'Refresh the page to try starting the 2×2 solver again.'}
+                </p>
+              )}
+              {busy && slowLoad && usesBackend(mode) && (
+                <p className="text-sm text-muted" role="status">The server is taking longer than usual. It may be starting up or working through a deep search.</p>
+              )}
+              {solveStatus === 'error' && <p className="feedback-box text-red-700 dark:text-red-300" role="alert">{errorMsg}</p>}
+              {solveStatus === 'error' && shownResult?.stats && <SearchReport stats={shownResult.stats} />}
+            </div>}
+          </section>
 
-          <dl className="rule-t mono text-sm">
-            <Readout label="mode">{puzzle.optimalBackend ? `${SOLVERS[mode].label.toLowerCase()}, ${SOLVERS[mode].runs.toLowerCase()}` : puzzle.name}</Readout>
-            <Readout label="tables">{tables}</Readout>
-            <Readout label="cube">{validity}</Readout>
-            <Readout label="moves">{solveStatus === 'solved' ? solution.length : busy ? (usesBackend(mode) ? LOADING_MESSAGES[loadingMsgIdx] : 'solving') : '—'}</Readout>
-            <Readout label="time" last>{solveStatus === 'solved' && lastSolveMs !== null ? formatMs(lastSolveMs) : '—'}</Readout>
-          </dl>
-        </section>
-      </div>
-    </div>
+          <section ref={resultRef} className="bezel preview-panel" aria-labelledby="preview-title">
+            <div className="workspace-panel-heading">
+              <h2 id="preview-title">{solveStatus === 'solved' ? 'Your solution' : 'Cube preview'}</h2>
+              <button type="button" onClick={handleCopyLink} className="key action">{copied ? 'Link copied' : 'Copy link'}</button>
+            </div>
+            {shareUrl && (
+              <div className="p-4">
+                <label htmlFor="cube-link" className="field-label">Share this cube</label>
+                <input id="cube-link" className="form-field w-full" value={shareUrl} readOnly onFocus={(event) => event.target.select()} />
+              </div>
+            )}
+            {solveStatus === 'solved' && solution.length > 0 ? (
+              <>
+                <div className="result-meta">
+                  <div><strong>{solution.length}</strong><span>moves</span></div>
+                  {lastSolveMs !== null && <div><strong>{formatMs(lastSolveMs)}</strong><span>search time</span></div>}
+                  {puzzle.optimalBackend && <span>{SOLVERS[shown].label}</span>}
+                </div>
+                <SolutionPlayer key={shown} initialState={cubeState} moves={solution}
+                  stages={shownResult && 'moves' in shownResult ? shownResult.stages : undefined} />
+                <div className="result-tools">
+                  <button type="button" onClick={handleCopyMoves} className="key action">{movesCopied ? 'Moves copied' : 'Copy moves'}</button>
+                  {showMoves && <input aria-label="Solution moves" className="form-field mono w-full" value={solution.join(' ')} readOnly onFocus={(event) => event.target.select()} />}
+                  {puzzle.optimalBackend && (
+                    <div className="compare-panel">
+                      <label className="field-label" htmlFor="compare-method">Compare on the same cube</label>
+                      <div className="compare-controls">
+                        <select id="compare-method" className="form-field" disabled={comparing}
+                          value={nextComparison} onChange={(event) => setCompareMode(event.target.value as SolveMode)}>
+                          {availableComparisons.map((method) => <option key={method} value={method}>{SOLVERS[method].label}</option>)}
+                        </select>
+                        <button type="button" onClick={handleCompare}
+                          disabled={comparing || (nextComparison === 'fast' && solverStatus !== 'ready') || Boolean(comparisonResult && 'moves' in comparisonResult)}
+                          className="key action">{comparing ? 'Comparing…' : 'Compare'}</button>
+                        {comparing && usesBackend(nextComparison) && (
+                          <button type="button" onClick={cancelComparison} className="key action">Cancel</button>
+                        )}
+                      </div>
+                      <ComparisonResults results={results} shown={shown} busy={comparing} onShow={selectResult} />
+                    </div>
+                  )}
+                  {shownResult?.stats && <SearchReport stats={shownResult.stats} />}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="preview-canvas cube-grid">
+                  <RubiksCube3D fill interactive zoom={0.98} state={cubeState} move={turning}
+                    animDuration={250} onMoveComplete={finishTurn}
+                    onStickerClick={canEdit ? paintSticker : undefined}
+                    onFaceTurn={canEdit && n === 3 ? (move) => { setTurning(move); return true; } : undefined} />
+                </div>
+                <p className="preview-caption text-sm text-muted" aria-live="polite">
+                  {solveStatus === 'solved' ? 'This cube is already solved.' :
+                    canEdit ? (n === 3 ? 'Tap a sticker to paint it. Drag a sticker to turn its layer.' : 'Tap a sticker to paint it. Drag the background to rotate.') :
+                    'Drag the background to rotate the cube.'}
+                </p>
+              </>
+            )}
+          </section>
+        </div>
+        <div className="workspace-footer">
+          <Link href="/learn" className="text-link">How do the solvers work?</Link>
+        </div>
+      </main>
+    </>
   );
 }
 
-// Optimal is compared against whichever quick solver ran; anything else
-// against Optimal.
-function compareTarget(shown: SolveMode, results: Partial<Record<SolveMode, SolveResult>>): SolveMode {
-  if (shown !== 'optimal') return 'optimal';
-  return results['fast-cpp'] && !results.fast ? 'fast-cpp' : 'fast';
-}
-
-function SolverGuide() {
-  return (
-    <details className="text-[11px] text-slate-400 bezel px-3 py-2">
-      <summary className="cursor-pointer font-semibold text-slate-300 select-none">How these solvers work</summary>
-      <dl className="mt-2 flex flex-col gap-3">
-        {(['fast', 'fast-cpp', 'optimal', 'beginner'] as SolveMode[]).map((m) => (
-          <div key={m}>
-            <dt className="font-semibold text-fg">{SOLVERS[m].label}</dt>
-            <dd className="leading-relaxed">{SOLVERS[m].how}</dd>
-            <dd className="text-slate-500">{SOLVERS[m].runs} · {SOLVERS[m].result}</dd>
-          </div>
-        ))}
-      </dl>
-    </details>
-  );
-}
-
-function CompareStrip({ results, shown, comparing, canRunFast, onShow, onCompare }: {
+function ComparisonResults({ results, shown, busy, onShow }: {
   results: Partial<Record<SolveMode, SolveResult>>;
   shown: SolveMode;
-  comparing: boolean;
-  canRunFast: boolean;
+  busy: boolean;
   onShow: (mode: SolveMode) => void;
-  onCompare: () => void;
 }) {
-  const other = compareTarget(shown, results);
-
-  if (!results[other]) {
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <button
-          onClick={onCompare}
-          disabled={comparing || (other === 'fast' && !canRunFast)}
-          className="key px-3 py-1.5"
-        >
-          {comparing ? `Solving with ${SOLVERS[other].label}…` : `Compare with ${SOLVERS[other].label}`}
-        </button>
-        {other === 'optimal' && (
-          <span className="text-slate-500">Optimal can take up to 50 s on deep scrambles.</span>
-        )}
-      </div>
-    );
-  }
-
-  const shownModes = (['fast', 'fast-cpp', 'optimal'] as SolveMode[]).filter((m) => results[m]);
-  const quick = shownModes.find((m) => m !== 'optimal');
-  const quickResult = quick && results[quick];
-  const optimal = results.optimal;
-  const saved =
-    quick && quickResult && optimal && 'moves' in quickResult && 'moves' in optimal
-      ? quickResult.moves.length - optimal.moves.length
-      : null;
-
+  const methods = MODES.filter((method) => results[method]);
+  if (methods.length < 2) return null;
+  const maxMoves = Math.max(1, ...methods.map((method) => {
+    const result = results[method];
+    return result && 'moves' in result ? result.moves.length : 0;
+  }));
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className={`grid gap-2 ${shownModes.length > 2 ? 'grid-cols-3' : 'grid-cols-2'}`}>
-        {shownModes.map((m) => {
-          const r = results[m];
-          if (!r) return null;
-          return (
-            <button
-              key={m}
-              onClick={() => onShow(m)}
-              disabled={'error' in r}
-              aria-pressed={shown === m}
-              className={`key text-left px-3 py-2 text-xs ${
-                shown === m ? 'key-down' : ''
-              }`}
-            >
-              <span className="block font-semibold">{SOLVERS[m].label}</span>
-              {'error' in r ? (
-                <span className="block text-red-600 dark:text-red-400">{r.error}</span>
-              ) : (
-                <span className="block opacity-80">
-                  {r.moves.length} moves{r.ms !== null && ` · ${formatMs(r.ms)}`}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-      {saved !== null && (
-        <p className="text-xs text-slate-400">
-          {saved > 0
-            ? `Optimal saves ${saved} move${saved === 1 ? '' : 's'} over ${SOLVERS[quick!].label}.`
-            : `${SOLVERS[quick!].label} already found an optimal solution for this cube.`}
-        </p>
-      )}
+    <div className="comparison-results" aria-label="Solver results">
+      {methods.map((method) => {
+        const result = results[method]!;
+        if ('error' in result) return (
+          <div className="feedback-box text-red-700 dark:text-red-300" key={method}>
+            <strong>{SOLVERS[method].label}</strong>
+            <p>{result.error}</p>
+            {result.stats && <SearchReport stats={result.stats} />}
+          </div>
+        );
+        return (
+          <button key={method} type="button" disabled={busy} aria-pressed={method === shown}
+            onClick={() => onShow(method)} className="key comparison-result">
+            <span><strong>{SOLVERS[method].label}</strong> {method === shown && ' • Selected'}</span>
+            <span>{result.moves.length} moves{result.ms !== null && ` / ${formatMs(result.ms)}`}</span>
+            <span className="metric-track" aria-hidden><span style={{ width: `${100 * result.moves.length / maxMoves}%` }} /></span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -748,34 +553,26 @@ function CompareStrip({ results, shown, comparing, canRunFast, onShow, onCompare
 function SearchReport({ stats }: { stats: SearchStats }) {
   const { corner, edge1, edge2 } = stats.h;
   const start = Math.max(corner, edge1, edge2);
+  const max = Math.max(1, ...stats.iterations.map(([, nodes]) => nodes));
   return (
-    <details className="text-xs text-slate-400 bezel p-3">
-      <summary className="cursor-pointer font-semibold text-slate-300">How the search went</summary>
-      <div className="flex flex-col gap-3 mt-3">
-        <p>
-          Starting estimate: the largest of the three pattern databases,
-          max(corners {corner}, edges 1-6 {edge1}, edges 7-12 {edge2}) = <b>{start}</b> moves.
-          IDA* searches every path up to that bound, then raises the bound until a solution fits.
-        </p>
-        <table className="w-full font-mono">
-          <thead>
-            <tr className="text-slate-500">
-              <th className="text-left font-normal">Bound</th>
-              <th className="text-right font-normal">Nodes expanded</th>
-            </tr>
-          </thead>
+    <details className="search-report">
+      <summary>Search report</summary>
+      <div className="search-report-body">
+        <p>Pattern databases gave lower bounds of {corner} for corners and {edge1} and {edge2} for the two edge groups. The search started at the largest bound, {start} moves.</p>
+        <table>
+          <caption className="sr-only">Nodes expanded per search bound</caption>
+          <thead><tr><th scope="col">Bound</th><th scope="col">Nodes expanded</th></tr></thead>
           <tbody>
             {stats.iterations.map(([bound, nodes]) => (
               <tr key={bound}>
-                <td>{bound}</td>
-                <td className="text-right">{nodes.toLocaleString()}</td>
+                <th scope="row">{bound} moves</th>
+                <td><span className="metric-track" aria-hidden><span style={{ width: `${100 * nodes / max}%` }} /></span>{nodes.toLocaleString()}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p>
-          {stats.nodes.toLocaleString()} nodes in total. Each extra move of depth multiplies the work, which is why Optimal slows down so sharply.
-        </p>
+        <p><strong>{stats.nodes.toLocaleString()}</strong> total nodes expanded.</p>
+        <Link href="/learn" className="text-link">Inspect pruning in the search lab</Link>
       </div>
     </details>
   );

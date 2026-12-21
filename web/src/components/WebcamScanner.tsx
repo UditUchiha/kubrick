@@ -370,7 +370,7 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
   if (cameraError) {
     return (
       <div className="flex flex-col items-center gap-4 py-8 text-center text-slate-400">
-        <p className="max-w-xs text-sm">{cameraError}</p>
+        <p className="max-w-xs text-sm" role="alert">{cameraError}</p>
         <div className="flex gap-2">
           <button
             onClick={() => { setCameraError(null); setAttempt((a) => a + 1); }}
@@ -378,8 +378,8 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
           >
             Try again
           </button>
-          <button onClick={onCancel} className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-sm">
-            Back to Manual
+          <button onClick={onCancel} className="key action">
+            Back to paint
           </button>
         </div>
       </div>
@@ -388,6 +388,16 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="scan-face-list" role="group" aria-label="Faces to capture">
+        {FACE_NAMES.map((name, i) => (
+          <button key={name} type="button" className={clsx('key scan-face', i === faceIdx && 'key-down')}
+            aria-pressed={i === faceIdx} aria-label={`${name}, ${scanned[i] ? 'captured' : 'pending'}`}
+            onClick={() => { setFaceIdx(i); setPreview(scanned[i]); }}>
+            <span className="scan-swatch" style={{ background: COLOR_HEX[i] }} aria-hidden />
+            {name}{scanned[i] && <span aria-hidden>✓</span>}
+          </button>
+        ))}
+      </div>
       {/* Square on phones: they are held upright, and a 16:9 box crops a portrait stream hard. */}
       <div className="relative rounded-xl overflow-hidden bg-black aspect-square sm:aspect-video">
         <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
@@ -398,8 +408,8 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
       {/* ── Which face, and crucially which way up ──────────────────────────── */}
       <div className="flex flex-col gap-2 text-center">
         <p className="text-sm">
-          <span className="font-semibold text-fg">Face {faceIdx + 1} of 6</span>
-          <span className="text-slate-400"> — show the </span>
+          <span className="font-semibold text-fg">{scanned.filter(Boolean).length} of 6 captured</span>
+          <span className="text-muted"> · Show the </span>
           <span className="font-semibold swatch-label" style={{ color: COLOR_HEX[face as Color] }}>
             {COLOR_NAMES[face as Color]}
           </span>
@@ -430,8 +440,8 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
             </span>
           </span>
         </div>
-        <p className="text-[11px] text-slate-600">
-          Rotating a face by 90° makes a cube that cannot be solved, so these two edges matter.
+        <p className="text-xs text-muted">
+          Match both edges before capturing so each face is oriented correctly.
         </p>
       </div>
 
@@ -467,9 +477,9 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
               onClick={handleCapture}
               className="flex-1 py-2.5 key key-primary text-sm font-semibold"
             >
-              Capture Face
+              Capture face
             </button>
-            <button onClick={onCancel} className="px-4 py-2.5 bg-slate-700 hover:bg-slate-600 rounded-xl text-sm">
+            <button onClick={onCancel} className="key action">
               Cancel
             </button>
           </>
@@ -477,7 +487,7 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
           <>
             <button
               onClick={() => setPreview(null)}
-              className="flex-1 py-2.5 bg-slate-700 hover:bg-slate-600 rounded-xl text-sm"
+              className="flex-1 key action"
             >
               Re-scan
             </button>
@@ -485,7 +495,7 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
               onClick={handleUseFace}
               className="flex-1 py-2.5 key key-primary text-sm font-semibold"
             >
-              {isLastFace ? 'Finish' : 'Use This Face →'}
+              {isLastFace ? 'Check colours' : 'Use this face'}
             </button>
           </>
         )}
@@ -505,20 +515,6 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
         Auto-capture when the cube is held still
       </label>
 
-      <div className="flex justify-center gap-2">
-        {Array.from({ length: 6 }, (_, i) => (
-          <button
-            key={i}
-            // A scanned face reopens its saved capture (corrections included) for review.
-            onClick={() => { setFaceIdx(i); setPreview(scanned[i]); }}
-            title={`${FACE_NAMES[i]} face`}
-            className={clsx(
-              'w-2.5 h-2.5 rounded-full transition-colors',
-              scanned[i] ? 'bg-green-500' : i === faceIdx ? 'bg-fg' : 'bg-slate-600'
-            )}
-          />
-        ))}
-      </div>
     </div>
   );
 }

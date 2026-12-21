@@ -75,27 +75,61 @@ static string statsJson(const Solver &solver, const RubiksCubeBitboard &scramble
     return out.str();
 }
 
+// Compact rows, in visit order. The estimate columns preserve the exact
+// lookup order, including untouched databases after an early cutoff.
+static string traceJson(const IDAstarTrace &trace) {
+    ostringstream out;
+    out << "{\"limit\":" << trace.eventLimit()
+        << ",\"truncated\":" << (trace.isTruncated() ? "true" : "false") << ",\"passes\":[";
+    bool first = true;
+    for (const auto &pass : trace.getPasses()) {
+        if (!first) out << ',';
+        first = false;
+        out << '[' << pass.bound << ',' << pass.start << ']';
+    }
+    out << "],\"nodes\":[";
+    first = true;
+    for (const auto &node : trace.getNodes()) {
+        if (!first) out << ',';
+        first = false;
+        out << '[' << node.parent << ',';
+        if (node.move < 0) out << "null";
+        else out << '"' << RubiksCube::getMove(RubiksCube::MOVE(node.move)) << '"';
+        out << ',' << static_cast<int>(node.decision);
+        for (int estimate : node.estimates) out << ',' << estimate;
+        out << ']';
+    }
+    out << "]}";
+    return out.str();
+}
+
 // Prints a STATS: line before returning or timing out, so the server can
 // attach it to either the solution or the timeout error.
 static string solveCube(const string &input, CornerPatternDatabase &cornerDB,
                         EdgePatternDatabase &edge1DB, EdgePatternDatabase &edge2DB,
-                        double timeLimitSeconds, bool fast) {
+                        double timeLimitSeconds, bool fast, bool traced) {
     RubiksCubeBitboard cube = parseCube(input);
 
-    if (cube.isSolved()) return "";
+    if (cube.isSolved() && !traced) return "";
 
     vector<RubiksCube::MOVE> moves;
     if (fast) {
         moves = TwoPhaseSolver<RubiksCubeBitboard>(cube).solve(timeLimitSeconds);
     } else {
         Solver solver(cube, cornerDB, edge1DB, edge2DB);
-        try {
-            moves = solver.solve(timeLimitSeconds);
-        } catch (const SolverTimeout &) {
+        unique_ptr<IDAstarTrace> trace;
+        if (traced) trace.reset(new IDAstarTrace());
+        auto report = [&]() {
             cout << "STATS: " << statsJson(solver, cube) << endl;
+            if (trace) cout << "TRACE: " << traceJson(*trace) << endl;
+        };
+        try {
+            moves = trace ? solver.solveWithTrace(timeLimitSeconds, *trace) : solver.solve(timeLimitSeconds);
+        } catch (const SolverTimeout &) {
+            report();
             throw;
         }
-        cout << "STATS: " << statsJson(solver, cube) << endl;
+        report();
     }
 
     // Never hand back a solution we have not checked. A wrong move list is far
@@ -183,9 +217,12 @@ int main(int argc, char *argv[]) {
         if (line.empty()) continue;
 
         // Optional solver prefix: "FAST <state>" = two-phase (~22 moves, any
-        // depth in ms), "OPTIMAL <state>" or a bare state = Korf IDA*.
+        // depth in ms), "TRACE <state>" = a recorded IDA* run, "OPTIMAL
+        // <state>" or a bare state = the standard IDA* run.
         bool fast = false;
+        bool traced = false;
         if (line.compare(0, 5, "FAST ") == 0) fast = true, line.erase(0, 5);
+        else if (line.compare(0, 6, "TRACE ") == 0) traced = true, line.erase(0, 6);
         else if (line.compare(0, 8, "OPTIMAL ") == 0) line.erase(0, 8);
 
         if (line.size() != 54) {
@@ -218,7 +255,7 @@ int main(int argc, char *argv[]) {
         }
 
         try {
-            string result = solveCube(line, *cornerDB, *edge1DB, *edge2DB, timeLimitSeconds, fast);
+            string result = solveCube(line, *cornerDB, *edge1DB, *edge2DB, timeLimitSeconds, fast, traced);
             cout << "SOLUTION: " << result << endl;
             cout.flush();
         } catch (const SolverTimeout &) {

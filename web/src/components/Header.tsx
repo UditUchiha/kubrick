@@ -1,15 +1,34 @@
+'use client';
+
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import ThemeToggle from '@/components/ThemeToggle';
 
+const LINKS = [
+  { href: '/', label: 'Play' },
+  { href: '/solve/3x3', label: 'Solve' },
+  { href: '/learn', label: 'Search lab' },
+];
+
 export default function Header() {
+  const pathname = usePathname();
+
   return (
-    <header className="sticky top-0 z-50 rule-b px-4 py-3 sm:px-6 flex items-center gap-3" style={{ background: 'var(--bg)' }}>
-      <Link href="/" className="flex items-center gap-3 hover:opacity-80 transition-opacity">
-        <span aria-hidden className="colorbar h-3 w-9 rounded-[2px]" style={{ boxShadow: 'inset 0 0 0 1px var(--rule-strong)' }} />
-        <span className="mono font-bold text-base sm:text-lg text-fg">Kubrick</span>
-      </Link>
-      <span className="mono text-xs hidden sm:inline" style={{ color: 'var(--muted)' }}>cube solver</span>
-      <div className="ml-auto">
+    <header className="site-header">
+      <div className="site-header-inner page-width">
+        <Link href="/" className="brand">
+          <span className="brand-mark" aria-hidden><i /><i /><i /><i /></span>
+          Kubrick
+        </Link>
+        <nav className="site-nav" aria-label="Main navigation">
+          {LINKS.map(({ href, label }) => (
+            <Link key={href} href={href} aria-current={
+              (label === 'Solve' ? pathname.startsWith('/solve') : pathname === href) ? 'page' : undefined
+            }>
+              {label}
+            </Link>
+          ))}
+        </nav>
         <ThemeToggle />
       </div>
     </header>

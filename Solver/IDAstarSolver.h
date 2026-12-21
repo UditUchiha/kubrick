@@ -5,6 +5,7 @@
 #include "../Model/RubiksCube.h"
 #include "../PatternDatabases/CornerPatternDatabase.h"
 #include "../PatternDatabases/EdgePatternDatabase.h"
+#include "IDAstarTrace.h"
 
 /*
  * Thrown when solve() hits its wall-clock budget. Distinct from runtime_error
@@ -75,12 +76,17 @@ private:
      * three lookups (each a cache miss into a 20-40MB table) for most nodes.
      * The returned value is still a lower bound, so optimality is unaffected.
      */
-    int heuristic(const T& cube, int limit = numeric_limits<int>::max()) const {
-        int h = lookup(cornerDB, cube);
-        if (h > limit) return h;
-        h = max(h, lookup(edge1DB, cube));
-        if (h > limit) return h;
-        return max(h, lookup(edge2DB, cube));
+    int heuristic(const T& cube, int limit = numeric_limits<int>::max(),
+                  IDAstarTrace::Estimates *visited = nullptr) const {
+        const int corner = lookup(cornerDB, cube);
+        if (visited) (*visited)[0] = corner;
+        if (corner > limit) return corner;
+        const int edge1 = lookup(edge1DB, cube);
+        if (visited) (*visited)[1] = edge1;
+        if (edge1 > limit) return edge1;
+        const int edge2 = lookup(edge2DB, cube);
+        if (visited) (*visited)[2] = edge2;
+        return max(corner, max(edge1, edge2));
     }
 
     void checkDeadline(Search &s) {
@@ -101,13 +107,24 @@ private:
      * `estimate` is this node's heuristic, computed by the caller when it
      * generated the node, so it is never recomputed here.
      */
-    int IDAstar(Search &s, int depth, int bound, int estimate) {
+    template<bool Traced>
+    int IDAstar(Search &s, int depth, int bound, int estimate, IDAstarTrace *trace = nullptr,
+                int parent = -1, int incoming = -1, const IDAstarTrace::Estimates *visited = nullptr) {
+        if (Traced && trace->isTruncated()) return IDAstar<false>(s, depth, bound, estimate);
+
         T &cube = s.cube;
         vector<RubiksCube::MOVE> &moves = s.path;
-        if (depth + estimate > bound) return depth + estimate;
-        if (cube.isSolved()) return -1;
+        if (depth + estimate > bound) {
+            if (Traced) trace->record(parent, incoming, IDAstarTrace::Decision::OverBound, *visited);
+            return depth + estimate;
+        }
+        if (cube.isSolved()) {
+            if (Traced) trace->record(parent, incoming, IDAstarTrace::Decision::Solved, *visited);
+            return -1;
+        }
 
         checkDeadline(s);
+        const int node = Traced ? trace->record(parent, incoming, IDAstarTrace::Decision::Expanded, *visited) : -1;
 
         int next_bound = numeric_limits<int>::max();
 
@@ -120,13 +137,17 @@ private:
                 int last_face = (int)last_move / 3;
 
                 // Two turns of the same face are always expressible as one.
-                if (current_face == last_face) continue;
+                if (current_face == last_face) {
+                    if (Traced) trace->record(node, i, IDAstarTrace::Decision::SameFace);
+                    continue;
+                }
 
                 // Turns of opposite faces commute (L and R never interact), so
                 // both orderings reach the same state. Keep only one of them.
                 // Face indices are L,R,U,D,F,B, so face/2 identifies the axis.
-                if ((current_face / 2) == (last_face / 2)) {
-                    if (current_face < last_face) continue;
+                if ((current_face / 2) == (last_face / 2) && current_face < last_face) {
+                    if (Traced) trace->record(node, i, IDAstarTrace::Decision::OppositeOrder);
+                    continue;
                 }
             }
 
@@ -135,10 +156,12 @@ private:
             // Evaluate the child before recursing. Most children are cut here,
             // and cutting them without a call saves the frame, the push/pop of
             // the move stack, and a redundant heuristic lookup.
-            const int childEstimate = heuristic(cube, bound - depth - 1);
+            IDAstarTrace::Estimates childVisits{{-1, -1, -1}};
+            const int childEstimate = heuristic(cube, bound - depth - 1, Traced ? &childVisits : nullptr);
             const int childF = depth + 1 + childEstimate;
 
             if (childF > bound) {
+                if (Traced) trace->record(node, i, IDAstarTrace::Decision::OverBound, childVisits);
                 if (childF < next_bound) next_bound = childF;
                 cube.invert(curr_move);
                 continue;
@@ -154,7 +177,7 @@ private:
             }
 
             moves.push_back(curr_move);
-            int t = IDAstar(s, depth + 1, bound, childEstimate);
+            int t = IDAstar<Traced>(s, depth + 1, bound, childEstimate, trace, node, i, &childVisits);
             if (t == -1) return -1;
             if (t < next_bound) next_bound = t;
             if (split) s.ticket = nextTicket++;
@@ -171,7 +194,8 @@ private:
      * thread is one of them). Returns -1 with `moves` set when solved,
      * otherwise the next bound.
      */
-    int searchBound(int bound, unsigned threads) {
+    template<bool Traced>
+    int searchBound(int bound, unsigned threads, IDAstarTrace *trace) {
         nextTicket = 0;
         stop = false;
         int next_bound = numeric_limits<int>::max();
@@ -183,7 +207,9 @@ private:
             s.cube = rubiksCube;
             s.ticket = nextTicket++;
             try {
-                int t = IDAstar(s, 0, bound, heuristic(rubiksCube));
+                IDAstarTrace::Estimates rootVisits{{-1, -1, -1}};
+                const int estimate = heuristic(rubiksCube, numeric_limits<int>::max(), Traced ? &rootVisits : nullptr);
+                int t = IDAstar<Traced>(s, 0, bound, estimate, trace, -1, -1, &rootVisits);
                 lock_guard<mutex> lock(m);
                 if (t == -1) {
                     if (next_bound != -1) moves = s.path;
@@ -276,7 +302,19 @@ public:
         unsigned threads = thread::hardware_concurrency();
         if (const char *env = getenv("SOLVER_THREADS")) threads = (unsigned)atoi(env);
         if (threads == 0) threads = 1;
+        return solveImpl<false>(timeLimitSeconds, threads, nullptr);
+    }
 
+    // A traced run uses the same pruning and stack on one thread so every
+    // event has a single deterministic parent and a meaningful replay order.
+    vector<RubiksCube::MOVE> solveWithTrace(double timeLimitSeconds, IDAstarTrace &trace) {
+        trace.clear();
+        return solveImpl<true>(timeLimitSeconds, 1, &trace);
+    }
+
+private:
+    template<bool Traced>
+    vector<RubiksCube::MOVE> solveImpl(double timeLimitSeconds, unsigned threads, IDAstarTrace *trace) {
         moves.clear();
         iterations.clear();
         nodesExpanded = 0;
@@ -298,7 +336,8 @@ public:
             iterations.push_back(make_pair(bound, (uint64_t)0));
             const uint64_t start = nodesExpanded;
             try {
-                bound = searchBound(bound, threads);
+                if (Traced) trace->startPass(bound);
+                bound = searchBound<Traced>(bound, threads, trace);
             } catch (...) {
                 iterations.back().second = nodesExpanded - start;
                 throw;

@@ -98,9 +98,9 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 /* Opens the rear camera on phones. Hidden where a mouse is used: desktop ignores `capture` and shows a file picker. */
 function TakePhoto({ onChange, className }: { onChange: React.ChangeEventHandler<HTMLInputElement>; className: string }) {
   return (
-    <label className={clsx(className, 'text-center key key-primary text-sm font-semibold cursor-pointer transition-colors [@media(pointer:fine)]:hidden')}>
+    <label className={clsx(className, 'upload-control text-center key text-sm cursor-pointer [@media(pointer:fine)]:hidden')}>
       Take photo
-      <input type="file" accept="image/*" capture="environment" className="hidden" onChange={onChange} />
+      <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={onChange} />
     </label>
   );
 }
@@ -262,22 +262,17 @@ export default function ImageUpload({ onComplete }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex gap-1 flex-wrap">
+      <div className="scan-face-list" role="group" aria-label="Faces to photograph">
         {Array.from({ length: 6 }, (_, i) => (
           <button
             key={i}
             onClick={() => setActiveFace(i)}
-            className={clsx(
-              'px-2.5 py-1 rounded text-xs font-medium border transition-colors flex items-center gap-1',
-              activeFace === i
-                ? 'key-down'
-                : faces[i]
-                ? 'bg-green-100 dark:bg-green-900/40 border-green-300 dark:border-green-700 text-green-700 dark:text-green-300'
-                : 'bg-slate-800 border-slate-600 text-slate-400 hover:border-slate-400'
-            )}
+            aria-pressed={activeFace === i}
+            aria-label={`${FACE_NAMES[i]}, ${faces[i] ? 'photo added' : 'pending'}`}
+            className={clsx('key scan-face', activeFace === i && 'key-down')}
           >
-            <span className="w-2.5 h-2.5 rounded-sm inline-block" style={{ backgroundColor: COLOR_HEX[i as Color] }} />
-            {FACE_NAMES[i]}
+            <span className="scan-swatch" style={{ backgroundColor: COLOR_HEX[i as Color] }} aria-hidden />
+            {FACE_NAMES[i]}{faces[i] && <span aria-hidden>✓</span>}
           </button>
         ))}
       </div>
@@ -379,29 +374,29 @@ export default function ImageUpload({ onComplete }: Props) {
           </label>
 
           <div className="flex gap-2">
-            <label className="flex-1 py-2 text-center bg-slate-700 hover:bg-slate-600 rounded-lg text-sm cursor-pointer transition-colors">
-              Replace Photo
-              <input type="file" accept="image/*" className="hidden" onChange={handleFileChange} />
+            <label className="upload-control flex-1 py-2 text-center key text-sm cursor-pointer">
+              Replace photo
+              <input type="file" accept="image/*" className="sr-only" onChange={handleFileChange} />
             </label>
             <TakePhoto onChange={handleFileChange} className="flex-1 py-2" />
           </div>
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          <label className="flex flex-col items-center justify-center gap-1 h-32 px-4 text-center bg-slate-800/50 border-2 border-dashed border-slate-600 hover:border-slate-400 rounded-xl cursor-pointer transition-colors">
+          <label className="upload-control photo-picker">
             <svg className="mb-1 text-slate-400" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" />
             </svg>
-            <span className="text-sm text-slate-300">Choose photos</span>
-            <span className="text-xs text-slate-500">Pick all six at once and they are matched to faces by centre colour</span>
-            <input type="file" accept="image/*" multiple className="hidden" onChange={handleFileChange} />
+            <span className="font-semibold">Choose photos</span>
+            <span className="text-xs text-muted">Select one photo or all six. Kubrick matches a batch by centre colour.</span>
+            <input type="file" accept="image/*" multiple className="sr-only" onChange={handleFileChange} />
           </label>
           <TakePhoto onChange={handleFileChange} className="py-2.5" />
         </div>
       )}
 
       {fileError && (
-        <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 text-sm text-red-700 dark:text-red-300">{fileError}</div>
+        <div className="feedback-box text-red-700 dark:text-red-300" role="alert">{fileError}</div>
       )}
       {matchNote && <p className="text-xs text-fg" role="status">{matchNote}</p>}
 
@@ -430,7 +425,7 @@ export default function ImageUpload({ onComplete }: Props) {
         disabled={!allUploaded}
         className="w-full py-3 key key-primary disabled:cursor-not-allowed rounded-xl font-semibold text-sm transition-colors"
       >
-        {allUploaded ? 'Use These Colours' : `Upload all 6 faces (${faces.filter(Boolean).length}/6 done)`}
+        {allUploaded ? 'Check colours' : `${faces.filter(Boolean).length} of 6 photos added`}
       </button>
     </div>
   );

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from 'next';
-import { Space_Grotesk, Space_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import ServiceWorkerRegistration from '@/components/ServiceWorkerRegistration';
 import './globals.css';
 
@@ -10,12 +10,14 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#05070f',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f6f5f0' },
+    { media: '(prefers-color-scheme: dark)', color: '#17181a' },
+  ],
 };
 
-// Mono for readouts, keys and headings; its sans sibling for running copy.
-const mono = Space_Mono({ weight: ['400', '700'], subsets: ['latin'], variable: '--font-mono' });
-const sans = Space_Grotesk({ weight: ['400', '500'], subsets: ['latin'], variable: '--font-sans' });
+const mono = localFont({ src: './fonts/GeistMonoVF.woff', weight: '100 900', variable: '--font-mono' });
+const sans = localFont({ src: './fonts/GeistVF.woff', weight: '100 900', variable: '--font-sans' });
 
 // Runs before first paint so a dark-mode visitor never sees a light flash.
 // A saved choice wins; otherwise follow the OS. Kept in sync with ThemeToggle.
