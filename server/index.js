@@ -124,6 +124,13 @@ function startSolver() {
 
   solverProcess.on('error', (err) => {
     log(`[ERROR] Failed to start solver: ${err.message}`);
+    // Never spawned, so no exit event follows. A missing binary is not
+    // transient: answer the waiting requests instead of leaving them hanging.
+    if (solverProcess && !solverProcess.pid) {
+      solverProcess = null;
+      restartAttempts = Number.MAX_SAFE_INTEGER;
+      failQueue(new Error('Solver is unavailable'));
+    }
   });
 
   solverProcess.on('exit', (code, signal) => {
@@ -176,7 +183,7 @@ function drainQueue() {
   log(`[req #${reqId}] Sent to solver stdin (queue depth now ${queue.length})`);
 }
 
-function sendToSolver(cubeState) {
+function sendToSolver(cubeState, res) {
   return new Promise((resolve, reject) => {
     const reqId = ++requestCount;
     log(`[req #${reqId}] cubeState=${cubeState} (ready=${solverReady}, queued=${queue.length})`);
@@ -189,7 +196,14 @@ function sendToSolver(cubeState) {
       return reject(new Error('Solver is busy - too many requests queued'));
     }
 
-    queue.push({ cubeState, resolve, reject, reqId });
+    const job = { cubeState, resolve, reject, reqId };
+    queue.push(job);
+    // A visitor who cancels or leaves gives up their place in the queue.
+    // shortcut: a solve already running still finishes; stopping it needs a cancel command in solver_api.
+    res.on('close', () => {
+      const at = queue.indexOf(job);
+      if (at >= 0) queue.splice(at, 1);
+    });
     drainQueue();
   });
 }
@@ -229,7 +243,7 @@ app.post('/api/solve', async (req, res) => {
   try {
     const start = Date.now();
     const prefix = traced ? 'TRACE ' : mode === 'fast' ? 'FAST ' : 'OPTIMAL ';
-    const { line, stats, trace } = await sendToSolver(prefix + cubeState.toUpperCase());
+    const { line, stats, trace } = await sendToSolver(prefix + cubeState.toUpperCase(), res);
     const elapsed = Date.now() - start;
 
     if (line.startsWith('ERROR:')) {
