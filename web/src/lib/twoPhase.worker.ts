@@ -23,12 +23,10 @@ let ready = false;
 
 function ensureReady(): void {
   if (ready) return;
-  const started = performance.now();
   Cube.initSolver();
   ready = true;
   const payload: WorkerResponse = {
     type: 'ready',
-    initMs: performance.now() - started,
     scripts: [self.location.href, ...performance.getEntriesByType('resource').map((e) => e.name)],
   };
   self.postMessage(payload);

@@ -1,14 +1,13 @@
-'use client';
-
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import clsx from 'clsx';
+import LabCube from './LabCube';
 import SearchDecision from './SearchDecision';
 import SearchPractice from './SearchPractice';
 import SearchTree from './SearchTree';
-import { applyMove, COLOR_HEX, parseAlgorithm, serialize } from '@/lib/cubeState';
+import { applyMove, parseAlgorithm, serialize } from '@/lib/cubeState';
 import {
-  cutoffDatabase, estimateParts, EXAMPLES, FACE_ORDER, isCutoff, LAB_METHODS, MAX_LAB_TURNS, MAX_TRACE_EVENTS, pathTo, PATTERN_DATABASES,
+  cutoffDatabase, estimateParts, EXAMPLES, isCutoff, LAB_METHODS, MAX_LAB_TURNS, MAX_TRACE_EVENTS, pathTo, PATTERN_DATABASES,
   type SearchMethod, type SearchTrace, type Verdict,
 } from '@/lib/searchLab';
 import { runNativeTrace } from '@/lib/searchLabNative';
@@ -136,7 +135,7 @@ export default function SearchLab() {
   }
 
   return (
-    <div className="lab">
+    <>
       <form className="lab-config bezel" onSubmit={onSubmit}>
         <div className="lab-config-row">
           <div>
@@ -210,7 +209,7 @@ export default function SearchLab() {
           ) : <p role={runError ? 'alert' : 'status'}>{runError || 'Run a search to see its traversal.'}</p>}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -263,10 +262,7 @@ function Traversal({ run, trace, onCompare }: { run: Run; trace: SearchTrace; on
   const showChildren = node.children.length > 0 && event.verdict === 'expanded';
   const branchRoot = showChildren || node.parent === null ? event.node : node.parent;
   const branchNode = nodes[branchRoot];
-  const cube = path.reduce((state, id) => {
-    const move = nodes[id].move;
-    return move === null ? state : applyMove(state, move);
-  }, initial);
+  const moves = path.slice(1).map((id) => nodes[id].move!);
   const nearby = Math.min(Math.max(0, cursor - 2), Math.max(0, last - 4));
 
   useEffect(() => {
@@ -532,48 +528,38 @@ function Traversal({ run, trace, onCompare }: { run: Run; trace: SearchTrace; on
             <SearchPractice trace={trace} method={run.method} question={question} index={practice.index}
               total={practice.questions.length} answer={practice.answer} onAnswer={answerPractice} onNext={nextQuestion} />
           )}
-          {!awaitingPrediction && <SearchDecision trace={trace} index={cursor} method={run.method} frontier={frontier}
-            playing={mode !== null} focusRef={decisionPanel} onJump={(step) => { setPractice(null); jump(step); }} />}
-          {!awaitingPrediction && <details className="lab-tree-extra" open={cuttingDatabase >= 0 || undefined}>
-            <summary>Cube and estimates</summary>
-          <div className="lab-position cube-grid lab-tree-position">
-            <div className="lab-cube-net" role="img" aria-label={`Cube after ${path.slice(1).map((id) => nodes[id].move).join(' ') || 'the initial scramble'}`}>
-              {FACE_ORDER.map((_, face) => (
-                <div className={`net-face-${face}`} key={face}>
-                  {cube.slice(face * 9, face * 9 + 9).map((colour, index) => (
-                    <i key={index} style={{ backgroundColor: COLOR_HEX[colour] }} />
-                  ))}
-                </div>
-              ))}
-            </div>
+          {!awaitingPrediction && <div className="lab-position">
+            <LabCube initial={initial} moves={moves} stepMs={mode === 'search' ? speed : mode === 'solution' ? 580 : 900} />
             <div className="lab-position-note">
               <span key={cursor} className={clsx('lab-verdict', { 'is-cut': isCutoff(event.verdict), 'is-solved': event.verdict === 'solved' })}>
                 {VERDICTS[event.verdict]}
               </span>
-              {node.patterns && (
-                <dl className="lab-patterns" aria-label="Pattern database lookups">
-                  {PATTERN_DATABASES.map((label, i) => (
-                    <div key={label} className={clsx({ 'pattern-cut': i === cuttingDatabase })}>
-                      <dt>{label}</dt>
-                      <dd>{node.patterns![i] ?? 'Not checked'}{i === cuttingDatabase && ' · Cutoff'}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-              {!node.patterns && node.estimate !== null && (
-                <details className="lab-estimate-details">
-                  <summary>How is the estimate calculated?</summary>
-                  <p>Count misplaced pieces, divide by the most a turn can affect, and round up. The largest result is the lower bound.</p>
-                  <dl className="lab-patterns">
-                    {estimateParts(cube).map(({ label, misplaced, perTurn, turns }) => (
-                      <div key={label}><dt>{label}</dt><dd>⌈{misplaced} / {perTurn}⌉ = {turns}</dd></div>
-                    ))}
-                  </dl>
-                </details>
-              )}
+              <span className="mono lab-position-path">{moves.join(' ') || 'Start'}</span>
             </div>
-          </div>
-          </details>}
+          </div>}
+          {!awaitingPrediction && <SearchDecision trace={trace} index={cursor} method={run.method} frontier={frontier}
+            playing={mode !== null} focusRef={decisionPanel} onJump={(step) => { setPractice(null); jump(step); }} />}
+          {!awaitingPrediction && node.patterns && (
+            <dl className="lab-patterns" aria-label="Pattern database lookups">
+              {PATTERN_DATABASES.map((label, i) => (
+                <div key={label} className={clsx({ 'pattern-cut': i === cuttingDatabase })}>
+                  <dt>{label}</dt>
+                  <dd>{node.patterns![i] ?? 'Not checked'}{i === cuttingDatabase && ' · Cutoff'}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {!awaitingPrediction && !node.patterns && node.estimate !== null && (
+            <details className="lab-tree-extra lab-estimate-details">
+              <summary>How is the estimate calculated?</summary>
+              <p>Count misplaced pieces, divide by the most a turn can affect, and round up. The largest result is the lower bound.</p>
+              <dl className="lab-patterns">
+                {estimateParts(moves.reduce(applyMove, initial)).map(({ label, misplaced, perTurn, turns }) => (
+                  <div key={label}><dt>{label}</dt><dd>⌈{misplaced} / {perTurn}⌉ = {turns}</dd></div>
+                ))}
+              </dl>
+            </details>
+          )}
         </aside>
       </div>
 

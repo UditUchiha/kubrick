@@ -3,7 +3,10 @@
  * and their chunks are cached the solver works with no network at all.
  *
  *  - /_next/static/* is content-hashed, so cache-first is always correct.
- *  - Pages are network-first, falling back to the cached copy offline.
+ *  - Everything else (pages, and the prefetch payloads Next fetches for links)
+ *    is network-first, falling back to the cached copy offline. A cached
+ *    payload from an old deploy names old chunks, and loading those into a
+ *    newer page mixes two builds and crashes it.
  *  - The solver API is never cached: it is cross-origin in production, and a
  *    same-origin /api is skipped explicitly.
  *
@@ -11,7 +14,7 @@
  * the user clears site data. Bump CACHE when that starts to matter, or switch
  * to a build-time precache manifest.
  */
-const CACHE = 'kubrick-v1';
+const CACHE = 'kubrick-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 
@@ -40,31 +43,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(url.pathname, copy));
-          return response;
-        })
-        // ignoreSearch so a shared /solve?s=... link still opens offline.
-        .catch(() => caches.match(request, { ignoreSearch: true }))
-    );
+  if (url.pathname.startsWith('/_next/static/')) {
+    event.respondWith(caches.match(request).then((cached) => cached || fetchAndCache(request, request)));
     return;
   }
 
+  const page = request.mode === 'navigate';
   event.respondWith(
-    caches.match(request).then(
-      (cached) =>
-        cached ||
-        fetch(request).then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-    )
+    fetchAndCache(request, page ? url.pathname : request)
+      // ignoreSearch so a shared /solve?s=... link still opens offline.
+      .catch(async () => (await caches.match(request, { ignoreSearch: page })) || Response.error())
   );
 });
+
+async function fetchAndCache(request, key) {
+  const response = await fetch(request);
+  // An error page must not replace the working offline copy.
+  if (response.ok) {
+    const copy = response.clone();
+    caches.open(CACHE).then((cache) => cache.put(key, copy));
+  }
+  return response;
+}

@@ -4,7 +4,6 @@ import { CubeState, computeCubeStates } from '@/lib/cubeState';
 import { Fragment, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import clsx from 'clsx';
 import RubiksCube3D from './RubiksCube3D';
-import { useReducedMotion } from '@/lib/useReducedMotion';
 
 const FACE_LABELS: Record<string, string> = {
   U: 'top', D: 'bottom', L: 'left', R: 'right', F: 'front', B: 'back',
@@ -36,7 +35,6 @@ export default function SolutionPlayer({ initialState, moves, stages }: Props) {
   const [playing, setPlaying] = useState(false);
   const [animatingMove, setAnimatingMove] = useState<string | null>(null);
   const [speed, setSpeed] = useState(400);
-  const reduced = useReducedMotion();
 
   // Memoised: this walks the whole solution and copies 54 cells per move, and
   // it used to re-run on every render - including the ones the animation frame
@@ -57,12 +55,10 @@ export default function SolutionPlayer({ initialState, moves, stages }: Props) {
   useEffect(() => {
     if (!playing || animatingMove !== null) return;
     if (step >= moves.length) { setPlaying(false); return; }
-    const t = setTimeout(() => {
-      if (reduced) setStep((current) => current + 1);
-      else setAnimatingMove(moves[step]);
-    }, reduced ? speed + 80 : 80);
+    // A short rest between turns, in step with the speed, keeps each one readable.
+    const t = setTimeout(() => setAnimatingMove(moves[step]), speed / 10);
     return () => clearTimeout(t);
-  }, [playing, animatingMove, step, moves, reduced, speed]);
+  }, [playing, animatingMove, step, moves, speed]);
 
   const jumpTo = useCallback((target: number) => {
     setAnimatingMove(null);
@@ -72,8 +68,7 @@ export default function SolutionPlayer({ initialState, moves, stages }: Props) {
 
   function nextMove() {
     if (step >= moves.length || animatingMove || playing) return;
-    if (reduced) jumpTo(step + 1);
-    else setAnimatingMove(moves[step]);
+    setAnimatingMove(moves[step]);
   }
 
   function togglePlayback() {
@@ -129,8 +124,8 @@ export default function SolutionPlayer({ initialState, moves, stages }: Props) {
 
   return (
     <section className="solution-player" aria-label="Solution playback" onKeyDown={onPlayerKey}>
-      <div className="solution-canvas cube-grid">
-        <RubiksCube3D fill interactive state={currentState} move={animatingMove}
+      <div className="solution-canvas cube-grid cube-stage">
+        <RubiksCube3D interactive state={currentState} move={animatingMove}
           animDuration={speed} onMoveComplete={handleMoveComplete} />
       </div>
       <div className="playback-body">

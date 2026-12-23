@@ -65,11 +65,13 @@ interface Props {
   solutionPlaying: boolean;
   onSelect: (id: number) => void;
   selectable?: number[];
-  fullscreen: boolean;
-  onToggleFullscreen: () => void;
+  /** Always fit the tree and leave out the view controls, for the guided lesson. */
+  simple?: boolean;
+  fullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
-export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, selectable, fullscreen, onToggleFullscreen }: Props) {
+export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, selectable, simple, fullscreen, onToggleFullscreen }: Props) {
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const [panning, setPanning] = useState(false);
@@ -142,7 +144,7 @@ export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, s
   }
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || drag.current || (event.target as HTMLElement).closest('button')) return;
+    if (simple || event.button !== 0 || drag.current || (event.target as HTMLElement).closest('button')) return;
     drag.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
     setPanning(true);
@@ -187,16 +189,21 @@ export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, s
       setSize(next);
     });
     observer.observe(area);
-    area.addEventListener('wheel', wheel, { passive: false });
+    if (!simple) area.addEventListener('wheel', wheel, { passive: false });
     return () => {
       observer.disconnect();
       area.removeEventListener('wheel', wheel);
     };
-  }, []);
+  }, [simple]);
 
   useLayoutEffect(() => {
     const area = viewport.current;
     if (!area) return;
+    if (simple) {
+      const scale = Math.min(1.5, (area.clientWidth - 2 * VIEW_PADDING) / width, (area.clientHeight - 2 * VIEW_PADDING) / height);
+      setView({ x: (area.clientWidth - width * scale) / 2, y: (area.clientHeight - height * scale) / 2, scale });
+      return;
+    }
     const pinned = anchor.current;
     anchor.current = undefined;
     if (pinned) {
@@ -219,20 +226,20 @@ export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, s
       });
     }
     previousActive.current = active;
-  }, [active, positionById, width, height]);
+  }, [active, positionById, width, height, simple, size]);
 
   return (
     <section className="lab-graph" aria-labelledby="lab-graph-title">
       <div className="lab-graph-heading">
         <div>
           <h3 id="lab-graph-title">Search tree</h3>
-          <p>Each circle shows its move depth from Start. Drag to pan or scroll to zoom.</p>
+          {!simple && <p>Each circle shows its move depth from Start. Drag to pan or scroll to zoom.</p>}
         </div>
         {earlier !== undefined && !selectable && (
           <button type="button" className="key action" onClick={() => onSelect(earlier)}>Earlier branch</button>
         )}
       </div>
-      <div className="lab-view-controls" role="group" aria-label="Tree view controls">
+      {!simple && <div className="lab-view-controls" role="group" aria-label="Tree view controls">
         <div className="lab-zoom-controls" role="group" aria-label="Zoom">
           <button type="button" className="key action" aria-label="Zoom out" disabled={view.scale <= .08} onClick={() => zoomBy(1 / 1.25)}>−</button>
           <output aria-label="Tree zoom">{Math.round(view.scale * 100)}%</output>
@@ -243,9 +250,10 @@ export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, s
         <button type="button" className="key action" onClick={onToggleFullscreen}>
           {fullscreen ? 'Exit full screen' : 'Full screen'}
         </button>
-      </div>
-      <div className={clsx('lab-graph-viewport cube-grid', { panning })} ref={viewport}
-        role="region" tabIndex={0} aria-label="Search tree canvas. Scroll to zoom. Drag the background or use arrow keys to pan."
+      </div>}
+      <div className={clsx('lab-graph-viewport cube-grid', { panning, simple })} ref={viewport}
+        role="region" tabIndex={simple ? undefined : 0}
+        aria-label={simple ? 'Search tree' : 'Search tree canvas. Scroll to zoom. Drag the background or use arrow keys to pan.'}
         onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan}
         onPointerCancel={endPan} onLostPointerCapture={endPan}
         onKeyDown={(event) => {
@@ -305,7 +313,7 @@ export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, s
             );
           })}
         </div>
-        <button type="button" className="lab-minimap" title="Minimap. Click to pan."
+        {!simple && <button type="button" className="lab-minimap" title="Minimap. Click to pan."
           aria-label="Tree minimap. Click to center a location, or press Enter to find the current node."
           onClick={(event) => {
             if (event.detail === 0) return focusCurrent();
@@ -334,14 +342,14 @@ export default function SearchTree({ trace, cursor, solutionPlaying, onSelect, s
             </g>
             <rect className="lab-minimap-frame" x={frameX} y={frameY} width={frameWidth} height={frameHeight} />
           </svg>
-        </button>
+        </button>}
       </div>
       <div className="lab-graph-key">
         <span><i className="current" /> Current position</span>
         <span><i className="cutoff" /> Pruned branch</span>
         <span><i className="on-route" /> {solutionPlaying ? 'Solution path' : 'Path to current position'}</span>
       </div>
-      {(hidden > 0 || earlier !== undefined) && (
+      {!simple && (hidden > 0 || earlier !== undefined) && (
         <p className="lab-graph-scope">Showing the current path and nearby branches. Use playback to follow the rest of the search.</p>
       )}
     </section>

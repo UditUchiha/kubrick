@@ -1,20 +1,14 @@
 'use client';
 
-import React, { useRef, useEffect, useLayoutEffect, useState, useMemo, useCallback } from 'react';
+import React, { useRef, useEffect, useLayoutEffect, useState, useMemo } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { CubeState, COLOR_HEX, createSolvedState, cubeSize } from '@/lib/cubeState';
 import { inverseMove, resolveFaceDrag, FaceDrag, Vec3 } from '@/lib/faceTurn';
 
 interface Props {
   state?: CubeState;
-  /** Rendered size in px. Omit and pass `fill` to size from the parent instead. */
-  size?: number;
-  /** Stretch to fill the parent element rather than using a fixed pixel size. */
-  fill?: boolean;
-  autoRotate?: boolean;
-  /** Degrees per second for the idle spin. */
-  autoRotateSpeed?: number;
   /** Allow drag-to-orbit. Off by default so decorative cubes don't trap scroll. */
   interactive?: boolean;
   move?: string | null;
@@ -30,6 +24,19 @@ interface Props {
   onFaceTurn?: (move: string) => boolean | void;
   /** Camera zoom: 1 frames the cube with room to orbit, larger fills more of the canvas. */
   zoom?: number;
+  /** Accessible description of what the cube shows. */
+  label?: string;
+}
+
+/** Without WebGL the canvas throws; keep the rest of the page working. */
+class CanvasBoundary extends React.Component<{ children: React.ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed
+      ? <p className="canvas-fallback">The 3D cube needs WebGL, which is turned off or missing in this browser.</p>
+      : this.props.children;
+  }
 }
 
 // Pointer travel in px under which a press counts as a click, not a drag to orbit.
@@ -85,7 +92,6 @@ const FACE_COLORS = [
   COLOR_HEX[5], // Yellow
 ];
 
-const CUBIE_SPACING = 1.05;
 const STICKER_OFFSET = 0.503; // Keep stickers clear of the cubie faces even at grazing angles.
 
 /*
@@ -97,7 +103,7 @@ const STICKER_OFFSET = 0.503; // Keep stickers clear of the cubie faces even at 
  */
 function useCubeResources() {
   const resources = useMemo(() => {
-    const size = 0.86;
+    const size = 0.84;
     const radius = 0.13;
     const half = size / 2;
     const inner = half - radius;
@@ -114,7 +120,7 @@ function useCubeResources() {
     shape.quadraticCurveTo(-half, -half, -inner, -half);
 
     const stickerGeometry = new THREE.ShapeGeometry(shape, 6);
-    const cubieGeometry = new THREE.BoxGeometry(1, 1, 1);
+    const cubieGeometry = new RoundedBoxGeometry(1, 1, 1, 3, 0.07);
 
     const stickerMaterials = FACE_COLORS.map(
       (hex) =>
@@ -235,7 +241,7 @@ function Cubie({
   const h = (n - 1) / 2;
 
   return (
-    <group position={[x * CUBIE_SPACING, y * CUBIE_SPACING, z * CUBIE_SPACING]}>
+    <group position={[x, y, z]}>
       <mesh
         geometry={res.cubieGeometry}
         material={res.cubieMaterial}
@@ -316,29 +322,26 @@ function cubiePositions(n: number): Pos[] {
 }
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
+const easeInOut = (t: number) => (1 - Math.cos(Math.PI * t)) / 2;
 
 function CubeContent({
-  state, move, animDuration, onMoveComplete, autoRotate, autoRotateSpeed, onStickerClick, onStickerDown, spinRef,
-  liveRef, liveMove, onLiveEnd, grabCursor,
+  state, move, animDuration, onMoveComplete, onStickerClick, onStickerDown, spinRef, liveRef, grabCursor,
 }: {
   state: CubeState;
   move: string | null;
   animDuration: number;
   onMoveComplete: () => void;
-  autoRotate: boolean;
-  autoRotateSpeed: number;
   onStickerClick?: (index: number) => void;
   onStickerDown?: (grab: Grab) => void;
   /** The whole-cube group; the wrapper orbits it and projects through it. */
   spinRef: React.RefObject<THREE.Group>;
   liveRef: React.MutableRefObject<LiveTurn | null>;
-  /** The live turn's move, as state: it decides which cubies sit in the turning layer. */
-  liveMove: string | null;
-  onLiveEnd: () => void;
   /** Show a grab hand over turnable stickers (off when a click paints instead). */
   grabCursor: boolean;
 }) {
-  const layerRef = useRef<THREE.Group>(null);
+  // One group per cubie, pivoting about the cube's centre. A turn rotates the
+  // nine in its layer directly, so no cubie is remounted when a move starts.
+  const pivotsRef = useRef<(THREE.Group | null)[]>([]);
   const [animStart, setAnimStart] = useState<number | null>(null);
   // How much of `move` a released drag had already turned, so the animation picks up from there.
   const startFromRef = useRef(0);
@@ -347,6 +350,18 @@ function CubeContent({
   const positions = useMemo(() => cubiePositions(n), [n]);
   const [hovered, setHovered] = useState<string | null>(null);
   const canvas = useThree((s) => s.gl.domElement);
+  const invalidate = useThree((s) => s.invalidate);
+
+  /** Show `shown` turned by `fraction` of its angle; null puts every layer back. */
+  const turnLayer = (shown: string | null, fraction = 0) => {
+    const def = shown ? MOVE_DEFS[shown] : null;
+    positions.forEach((p, i) => {
+      const pivot = pivotsRef.current[i];
+      if (!pivot) return;
+      pivot.rotation.set(0, 0, 0);
+      if (def && p[def.axis] === def.side * ((n - 1) / 2)) pivot.rotation[def.axis] = def.angle * fraction;
+    });
+  };
   // Over a sticker that turns, a grab hand; elsewhere the wrapper's cursor.
   useEffect(() => {
     if (!grabCursor) return;
@@ -363,41 +378,30 @@ function CubeContent({
       if (live && live.committed === move) {
         startFromRef.current = Math.abs(live.progress);
         liveRef.current = null;
-        onLiveEnd();
       } else {
         startFromRef.current = 0;
       }
       setAnimStart(performance.now());
     } else {
       setAnimStart(null);
-      if (layerRef.current && !liveRef.current) layerRef.current.rotation.set(0, 0, 0);
+      if (!liveRef.current) turnLayer(null);
     }
-  }, [move, liveRef, onLiveEnd]);
+    invalidate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- turnLayer only reads refs and the cube size
+  }, [move, liveRef, invalidate]);
 
-  useFrame((_, delta) => {
-    // Idle spin, driven here rather than by OrbitControls.autoRotate so it is
-    // frame-rate independent, keeps turning while a move plays, and works even
-    // when the cube is decorative and ignores pointer events.
-    if (autoRotate && spinRef.current) {
-      spinRef.current.rotation.y += THREE.MathUtils.degToRad(autoRotateSpeed) * delta;
-    }
-
-    const layer = layerRef.current;
-    if (!layer) return;
-    const turnLayer = (axis: 'x' | 'y' | 'z', angle: number) => {
-      layer.rotation.set(0, 0, 0);
-      layer.rotation[axis] = angle;
-    };
-
+  // The canvas draws on demand, so a frame that is still moving asks for the next.
+  useFrame(() => {
     if (animStart !== null && move) {
-      const def = MOVE_DEFS[move];
       const from = startFromRef.current;
       const t = Math.min((performance.now() - animStart) / Math.max(animDuration * (1 - from), 60), 1);
-      turnLayer(def.axis, def.angle * (from + (1 - from) * easeOut(t)));
+      // A released drag is already moving, so it only slows down; a fresh turn starts from rest.
+      turnLayer(move, from + (1 - from) * (from > 0 ? easeOut : easeInOut)(t));
       if (t >= 1) {
         setAnimStart(null);
         onMoveComplete();
       }
+      invalidate();
       return;
     }
 
@@ -412,43 +416,31 @@ function CubeContent({
       const t = Math.min((now - live.since) / (RETURN_MS * Math.max(Math.abs(live.returnFrom), 0.25)), 1);
       live.progress = live.returnFrom * (1 - easeOut(t));
       if (t >= 1) {
-        layer.rotation.set(0, 0, 0);
+        turnLayer(null);
         liveRef.current = null;
-        onLiveEnd();
         return;
       }
     }
-    const def = MOVE_DEFS[live.move];
-    turnLayer(def.axis, def.angle * live.progress);
+    turnLayer(live.move, live.progress);
+    if (live.phase !== 'drag') invalidate();
   });
-
-  const shownMove = move ?? liveMove;
-  const def = shownMove ? MOVE_DEFS[shownMove] : null;
-  const inLayer = (p: Pos) => !!def && p[def.axis] === def.side * ((n - 1) / 2);
-  const turning = positions.filter(inLayer);
-  const still = positions.filter((p) => !inLayer(p));
-
-  const render = (p: Pos) => (
-    <Cubie key={`${p.x},${p.y},${p.z}`} x={p.x} y={p.y} z={p.z} n={n} state={state} res={res} onStickerClick={onStickerClick} onStickerDown={onStickerDown}
-      hovered={hovered} onStickerHover={onStickerDown && setHovered} />
-  );
 
   return (
     // A fixed tilt reads as a cube rather than a flat grid of squares. Scaled
     // so a 2x2 fills the same space as a 3x3.
-    <group ref={spinRef} rotation={[0.1, -0.1, 0]} scale={3 / n}>
-      <group ref={layerRef}>{turning.map(render)}</group>
-      <group>{still.map(render)}</group>
+    <group ref={spinRef} rotation={[0.1, -0.1, 0]} scale={3.1 / n}>
+      {positions.map((p, i) => (
+        <group key={`${p.x},${p.y},${p.z}`} ref={(pivot) => { pivotsRef.current[i] = pivot; }}>
+          <Cubie x={p.x} y={p.y} z={p.z} n={n} state={state} res={res} onStickerClick={onStickerClick} onStickerDown={onStickerDown}
+            hovered={hovered} onStickerHover={onStickerDown && setHovered} />
+        </group>
+      ))}
     </group>
   );
 }
 
 export default function RubiksCube3D({
   state = createSolvedState(),
-  size = 300,
-  fill = false,
-  autoRotate = false,
-  autoRotateSpeed = 24,
   interactive = false,
   move = null,
   animDuration = 400,
@@ -456,14 +448,12 @@ export default function RubiksCube3D({
   onStickerClick,
   onFaceTurn,
   zoom = 1,
+  label = "3D Rubik's Cube",
 }: Props) {
-  const wrapperStyle: React.CSSProperties = fill
-    ? { width: '100%', height: '100%' }
-    : { width: size, height: size, margin: '0 auto' };
-
   const wrapRef = useRef<HTMLDivElement>(null);
   const spinRef = useRef<THREE.Group>(null);
   const cameraRef = useRef<THREE.Camera | null>(null);
+  const invalidateRef = useRef<() => void>(() => {});
   // Set by a sticker's pointer-down, read by the wrapper's, which bubbles up
   // right after. Anything else under the pointer leaves it null and orbits.
   const grabRef = useRef<Grab | null>(null);
@@ -473,8 +463,6 @@ export default function RubiksCube3D({
   const moveRef = useRef(move);
   moveRef.current = move;
   const liveRef = useRef<LiveTurn | null>(null);
-  const [liveMove, setLiveMove] = useState<string | null>(null);
-  const endLive = useCallback(() => setLiveMove(null), []);
 
   // Orbit and face turns are plain pointer events on the wrapper, not
   // OrbitControls: both would claim the same pointer-down and the controls
@@ -515,12 +503,12 @@ export default function RubiksCube3D({
           }
           drag.turn = turn;
           liveRef.current = { move: turn.move, progress: 0, phase: 'drag', committed: null, since: 0, returnFrom: 0 };
-          setLiveMove(turn.move);
         }
         const live = liveRef.current;
         if (live?.phase === 'drag') {
           const along = dx * drag.turn.along[0] + dy * drag.turn.along[1];
           live.progress = THREE.MathUtils.clamp(along / (drag.turn.pxPerCubie * CUBIES_PER_QUARTER), -1, 1);
+          invalidateRef.current();
         }
         return;
       }
@@ -528,6 +516,7 @@ export default function RubiksCube3D({
       const g = spinRef.current;
       g.rotation.y += (e.clientX - drag.x) * ORBIT_RAD_PER_PX;
       g.rotation.x = THREE.MathUtils.clamp(g.rotation.x + (e.clientY - drag.y) * ORBIT_RAD_PER_PX, -ORBIT_TILT_MAX, ORBIT_TILT_MAX);
+      invalidateRef.current();
       drag.x = e.clientX;
       drag.y = e.clientY;
     };
@@ -550,6 +539,7 @@ export default function RubiksCube3D({
         live.phase = 'return';
         live.returnFrom = live.progress;
       }
+      invalidateRef.current();
     };
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || drag) return;
@@ -576,44 +566,45 @@ export default function RubiksCube3D({
     <div
       ref={wrapRef}
       style={{
-        ...wrapperStyle,
+        width: '100%',
+        height: '100%',
         cursor: onStickerClick ? 'pointer' : wantsFaceTurns ? 'move' : interactive ? 'grab' : 'default',
         // Face turns need vertical drags too; otherwise leave vertical swipes to page scroll.
         touchAction: wantsFaceTurns ? 'none' : 'pan-y',
       }}
       role="img"
-      aria-label="3D Rubik's Cube"
+      aria-label={label}
     >
-      <Canvas
+      <CanvasBoundary><Canvas
         camera={{ position: CAMERA_POSITION.map((c) => c / zoom) as [number, number, number], fov: 42, near: 0.5, far: 60 }}
         // Uncapped device pixel ratio renders 9x the pixels on a 3x phone
         // screen for no visible gain.
         dpr={[1, 2]}
         gl={{ antialias: true, alpha: true }}
-        onCreated={({ camera }) => { cameraRef.current = camera; }}
+        // Draw only when something moves: an idle cube costs no GPU or battery.
+        frameloop="demand"
+        // No tone mapping, so stickers match the same colours in the flat net.
+        flat
+        onCreated={({ camera, invalidate }) => { cameraRef.current = camera; invalidateRef.current = invalidate; }}
       >
-        <ambientLight intensity={0.95} />
-        {/* Key, fill and rim: enough separation to read the cube's form. */}
-        <directionalLight position={[5, 8, 6]} intensity={1.5} />
-        <directionalLight position={[-6, 2, 4]} intensity={0.5} />
-        <directionalLight position={[0, -5, -6]} intensity={0.35} />
+        <ambientLight intensity={2.2} />
+        {/* Mostly ambient, so sticker colours stay true; key, fill and rim separate the faces. */}
+        <directionalLight position={[5, 8, 6]} intensity={1.1} />
+        <directionalLight position={[-6, 2, 4]} intensity={0.3} />
+        <directionalLight position={[0, -5, -6]} intensity={0.6} />
 
         <CubeContent
           state={state}
           move={move}
           animDuration={animDuration}
           onMoveComplete={onMoveComplete}
-          autoRotate={autoRotate}
-          autoRotateSpeed={autoRotateSpeed}
           onStickerClick={onStickerClick}
           onStickerDown={wantsFaceTurns ? (g) => { grabRef.current = g; } : undefined}
           spinRef={spinRef}
           liveRef={liveRef}
-          liveMove={liveMove}
-          onLiveEnd={endLive}
           grabCursor={wantsFaceTurns && !onStickerClick}
         />
-      </Canvas>
+      </Canvas></CanvasBoundary>
     </div>
   );
 }

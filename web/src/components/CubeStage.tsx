@@ -6,7 +6,6 @@ import RubiksCube3D from './RubiksCube3D';
 import { applyMove, createSolvedState, generateScramble, isSolved, type CubeState } from '@/lib/cubeState';
 import { inverseMove } from '@/lib/faceTurn';
 import { twoPhaseSolver } from '@/lib/twoPhaseSolver';
-import { useReducedMotion } from '@/lib/useReducedMotion';
 
 const SCRAMBLE_LENGTH = 20;
 const DEMO_SCRAMBLE = "R U2 F' L D B2 U' R2 F D'".split(' ');
@@ -55,7 +54,6 @@ function Notation({ moves, at, active }: { moves: string[]; at: number; active: 
 }
 
 export default function CubeStage() {
-  const reduced = useReducedMotion();
   const [cube, setCube] = useState<CubeState>(() => DEMO_SCRAMBLE.reduce(applyMove, createSolvedState()));
   // The moves from solved to where the solution starts (or to the cube now, if there is no solution).
   const [scramble, setScramble] = useState<string[]>(DEMO_SCRAMBLE);
@@ -82,26 +80,13 @@ export default function CubeStage() {
     twoPhaseSolver.warmUp();
   }, []);
 
-  // Put `next` on the cube: animated, or at once when the OS asks for less motion.
-  const run = useCallback((next: Anim) => {
-    if (!reduced) { setAnim(next); return; }
-    setCube((c) => applyMove(c, next.move));
-    setCursor((i) => i + next.dir);
-    if (next.pop) setScramble((s) => s.slice(0, -1));
-  }, [reduced]);
-
   // Feed queued moves to the cube one at a time. `anim` drops to null between
   // turns so two identical moves in a row still each animate.
   useEffect(() => {
     if (!playing || !pending || anim) return;
-    if (reduced) {
-      setCube((c) => line.slice(cursor).reduce(applyMove, c));
-      setCursor(line.length);
-      return;
-    }
     const t = setTimeout(() => setAnim({ move: line[cursor], dir: 1 }), 30);
     return () => clearTimeout(t);
-  }, [playing, pending, anim, reduced, line, cursor]);
+  }, [playing, pending, anim, line, cursor]);
 
   function onMoveComplete() {
     if (!anim) return;
@@ -115,21 +100,21 @@ export default function CubeStage() {
     if (anim || thinking || cursor === 0) return;
     setPlaying(false);
     setMoveMs(MOVE_MS.turn);
-    run({ move: inverseMove(line[cursor - 1]), dir: -1 });
-  }, [anim, thinking, cursor, line, run]);
+    setAnim({ move: inverseMove(line[cursor - 1]), dir: -1 });
+  }, [anim, thinking, cursor, line]);
 
   const stepForward = useCallback(() => {
     if (anim || thinking || !pending) return;
     setPlaying(false);
     setMoveMs(MOVE_MS.turn);
-    run({ move: line[cursor], dir: 1 });
-  }, [anim, thinking, pending, line, cursor, run]);
+    setAnim({ move: line[cursor], dir: 1 });
+  }, [anim, thinking, pending, line, cursor]);
 
   const undo = useCallback(() => {
     if (!canUndo) return;
     setMoveMs(MOVE_MS.turn);
-    run({ move: inverseMove(scramble[cursor - 1]), dir: -1, pop: true });
-  }, [canUndo, scramble, cursor, run]);
+    setAnim({ move: inverseMove(scramble[cursor - 1]), dir: -1, pop: true });
+  }, [canUndo, scramble, cursor]);
 
   // Arrow keys step through a solution, Space plays or pauses it, Ctrl+Z takes back a turn.
   useEffect(() => {
@@ -169,7 +154,7 @@ export default function CubeStage() {
       setSolution(null);
       setCursor(before.length);
     }
-    if (!busy) run({ move, dir: 1 });
+    if (!busy) setAnim({ move, dir: 1 });
     return true;
   }
 
@@ -211,11 +196,10 @@ export default function CubeStage() {
     <section className="demo-panel bezel" aria-labelledby="demo-title">
       <div className="demo-panel-top">
         <h2 id="demo-title">Interactive cube</h2>
-        <span className="cube-status"><i aria-hidden />{thinking ? 'Finding a solution' : phase}</span>
+        <span className="cube-status" data-solved={phase === 'Solved' || undefined}><i aria-hidden />{thinking ? 'Finding a solution' : phase}</span>
       </div>
-      <div className="demo-canvas cube-grid">
+      <div className="demo-canvas cube-grid cube-stage">
         <RubiksCube3D
-          fill
           interactive
           zoom={0.98}
           state={cube}

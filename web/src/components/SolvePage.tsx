@@ -70,7 +70,7 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   const [shuffleDepth, setShuffleDepth] = useState(puzzle.defaultScrambleDepth);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [mode, setMode] = useState<SolveMode>('fast');
-  const [solverStatus, setSolverStatus] = useState<SolverStatus>('idle');
+  const [solverStatus, setSolverStatus] = useState<SolverStatus>('loading');
   // What a scan corrected on its own. Kept until the next shuffle or solve
   // rather than cleared on edit, so painting a cell does not hide it.
   const [scanNotes, setScanNotes] = useState<string[]>([]);
@@ -337,7 +337,9 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
   const locked = busy || comparing || turning !== null;
   const canEdit = inputTab === 'manual' && !locked;
   const inputOptions = puzzle.scan ? INPUTS : INPUTS.slice(0, 2);
-  const ready = mode !== 'fast' || solverStatus === 'ready';
+  // 'idle' after mount means the worker crashed; the next solve starts a fresh one.
+  const instantReady = solverStatus === 'ready' || solverStatus === 'idle';
+  const ready = mode !== 'fast' || instantReady;
   const availableComparisons = MODES.filter((method) => method !== shown);
   const nextComparison = compareMode === shown ? availableComparisons.find((method) => !results[method]) ?? availableComparisons[0] : compareMode;
   const comparisonResult = results[nextComparison];
@@ -477,7 +479,7 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
                           {availableComparisons.map((method) => <option key={method} value={method}>{SOLVERS[method].label}</option>)}
                         </select>
                         <button type="button" onClick={handleCompare}
-                          disabled={comparing || (nextComparison === 'fast' && solverStatus !== 'ready') || Boolean(comparisonResult && 'moves' in comparisonResult)}
+                          disabled={comparing || (nextComparison === 'fast' && !instantReady) || Boolean(comparisonResult && 'moves' in comparisonResult)}
                           className="key action">{comparing ? 'Comparing…' : 'Compare'}</button>
                         {comparing && usesBackend(nextComparison) && (
                           <button type="button" onClick={cancelComparison} className="key action">Cancel</button>
@@ -491,15 +493,15 @@ export default function SolvePage({ puzzleId }: { puzzleId: string }) {
               </>
             ) : (
               <>
-                <div className="preview-canvas cube-grid">
-                  <RubiksCube3D fill interactive zoom={0.98} state={cubeState} move={turning}
+                <div className="preview-canvas cube-grid cube-stage">
+                  <RubiksCube3D interactive zoom={0.98} state={cubeState} move={turning}
                     animDuration={250} onMoveComplete={finishTurn}
                     onStickerClick={canEdit ? paintSticker : undefined}
-                    onFaceTurn={canEdit && n === 3 ? (move) => { setTurning(move); return true; } : undefined} />
+                    onFaceTurn={canEdit ? (move) => { setTurning(move); return true; } : undefined} />
                 </div>
                 <p className="preview-caption text-sm text-muted" aria-live="polite">
                   {solveStatus === 'solved' ? 'This cube is already solved.' :
-                    canEdit ? (n === 3 ? 'Tap a sticker to paint it. Drag a sticker to turn its layer.' : 'Tap a sticker to paint it. Drag the background to rotate.') :
+                    canEdit ? 'Tap a sticker to paint it. Drag a sticker to turn its layer.' :
                     'Drag the background to rotate the cube.'}
                 </p>
               </>

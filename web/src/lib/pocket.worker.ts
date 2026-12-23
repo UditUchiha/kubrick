@@ -12,11 +12,9 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
 
   if (message.type === 'init') {
     try {
-      const started = performance.now();
       buildTables();
       const payload: WorkerResponse = {
         type: 'ready',
-        initMs: performance.now() - started,
         scripts: [self.location.href, ...performance.getEntriesByType('resource').map((e) => e.name)],
       };
       self.postMessage(payload);

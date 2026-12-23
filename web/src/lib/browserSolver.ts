@@ -16,7 +16,7 @@ export type WorkerRequest =
 export type WorkerResponse =
   // scripts: what the worker loaded, which the page cannot see, so the
   // service worker can cache it for offline use.
-  | { type: 'ready'; initMs: number; scripts: string[] }
+  | { type: 'ready'; scripts: string[] }
   | { type: 'init-error'; error: string }
   | { type: 'solved'; id: number; moves: string[]; solveMs: number }
   | { type: 'solve-error'; id: number; error: string };
@@ -47,16 +47,11 @@ export class BrowserSolver {
   private nextId = 1;
   private status: SolverStatus = 'idle';
   private listeners = new Set<(status: SolverStatus) => void>();
-  private initMs = 0;
 
   constructor(private options: BrowserSolverOptions) {}
 
   getStatus(): SolverStatus {
     return this.status;
-  }
-
-  getInitMs(): number {
-    return this.initMs;
   }
 
   onStatusChange(listener: (status: SolverStatus) => void): () => void {
@@ -96,7 +91,6 @@ export class BrowserSolver {
 
       switch (message.type) {
         case 'ready':
-          this.initMs = message.initMs;
           this.setStatus('ready');
           cacheForOffline(message.scripts);
           break;

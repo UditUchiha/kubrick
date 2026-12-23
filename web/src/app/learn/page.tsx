@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Header from '@/components/Header';
-import SearchLab from '@/components/SearchLab';
+import LearnLab from '@/components/LearnLab';
 
 export const metadata: Metadata = {
   title: 'Search Lab | Kubrick',
@@ -15,10 +15,10 @@ export default function LearnPage() {
         <div className="page-heading lab-heading">
           <div>
             <h1>Search lab</h1>
-            <p>Enter your own scramble or try a lesson. Step through the search to see why each branch was explored or pruned.</p>
+            <p>See how a solver finds its way through millions of cubes. Follow the lesson, or explore any scramble yourself.</p>
           </div>
         </div>
-        <SearchLab />
+        <LearnLab />
         <section className="methods-section" aria-labelledby="methods-heading">
           <h2 id="methods-heading">How the search methods work</h2>
           <div className="method-guide">
