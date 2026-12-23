@@ -95,6 +95,7 @@ private:
         // expensive part at millions of nodes per second.
         if ((++s.nodes & CLOCK_CHECK_MASK) != 0) return;
         if (stop.load(memory_order_relaxed)) throw Aborted();
+        if (cancel && cancel->load(memory_order_relaxed)) throw SolverTimeout("search cancelled");
         if (!haveDeadline) return;
         if (chrono::steady_clock::now() >= deadline)
             throw SolverTimeout("search exceeded its time budget");
@@ -240,6 +241,9 @@ private:
 
 public:
     T rubiksCube;
+
+    // Set to true from another thread to end a running solve() with SolverTimeout.
+    const atomic<bool> *cancel = nullptr;
 
     IDAstarSolver(T _rubiksCube, string cornerFile, string edge1File, string edge2File)
         : ownsDBs(true), nodesExpanded(0), haveDeadline(false)

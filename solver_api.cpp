@@ -57,6 +57,55 @@ static RubiksCubeBitboard parseCube(const string &input) {
 
 typedef IDAstarSolver<RubiksCubeBitboard, HashBitboard> Solver;
 
+struct Request {
+    string line;
+    atomic<bool> cancelled{false};
+};
+
+// Reads stdin on its own thread, so a CANCEL line is seen while a search is
+// running. It cancels the request read last.
+class RequestReader {
+    queue<shared_ptr<Request>> requests;
+    bool closed = false;
+    mutex m;
+    condition_variable changed;
+    thread reader;
+
+    void read() {
+        string line;
+        shared_ptr<Request> last;
+        while (getline(cin, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line == "CANCEL") {
+                if (last) last->cancelled = true;
+                continue;
+            }
+            last = make_shared<Request>();
+            last->line = line;
+            lock_guard<mutex> lock(m);
+            requests.push(last);
+            changed.notify_one();
+        }
+        lock_guard<mutex> lock(m);
+        closed = true;
+        changed.notify_one();
+    }
+
+public:
+    RequestReader() : reader(&RequestReader::read, this) {}
+    ~RequestReader() { reader.join(); }
+
+    // Waits for the next request; null once stdin has closed and all are taken.
+    shared_ptr<Request> next() {
+        unique_lock<mutex> lock(m);
+        changed.wait(lock, [this] { return closed || !requests.empty(); });
+        if (requests.empty()) return nullptr;
+        auto request = requests.front();
+        requests.pop();
+        return request;
+    }
+};
+
 // One-line JSON for the "how the search went" panel. Takes the scrambled cube
 // because the search leaves solver.rubiksCube solved. Hand-formatted: C++14,
 // no JSON library, and every value is a number.
@@ -107,7 +156,8 @@ static string traceJson(const IDAstarTrace &trace) {
 // attach it to either the solution or the timeout error.
 static string solveCube(const string &input, CornerPatternDatabase &cornerDB,
                         EdgePatternDatabase &edge1DB, EdgePatternDatabase &edge2DB,
-                        double timeLimitSeconds, bool fast, bool traced) {
+                        double timeLimitSeconds, bool fast, bool traced,
+                        const atomic<bool> &cancelled) {
     RubiksCubeBitboard cube = parseCube(input);
 
     if (cube.isSolved() && !traced) return "";
@@ -117,6 +167,7 @@ static string solveCube(const string &input, CornerPatternDatabase &cornerDB,
         moves = TwoPhaseSolver<RubiksCubeBitboard>(cube).solve(timeLimitSeconds);
     } else {
         Solver solver(cube, cornerDB, edge1DB, edge2DB);
+        solver.cancel = &cancelled;
         unique_ptr<IDAstarTrace> trace;
         if (traced) trace.reset(new IDAstarTrace());
         auto report = [&]() {
@@ -212,8 +263,9 @@ int main(int argc, char *argv[]) {
     cerr << "Per-request time limit: " << timeLimitSeconds << "s" << endl;
     cerr << "READY" << endl;
 
-    string line;
-    while (getline(cin, line)) {
+    RequestReader input;
+    while (auto request = input.next()) {
+        string line = request->line;
         if (line.empty()) continue;
 
         // Optional solver prefix: "FAST <state>" = two-phase (~22 moves, any
@@ -255,14 +307,16 @@ int main(int argc, char *argv[]) {
         }
 
         try {
-            string result = solveCube(line, *cornerDB, *edge1DB, *edge2DB, timeLimitSeconds, fast, traced);
+            string result = solveCube(line, *cornerDB, *edge1DB, *edge2DB, timeLimitSeconds, fast, traced,
+                                      request->cancelled);
             cout << "SOLUTION: " << result << endl;
             cout.flush();
         } catch (const SolverTimeout &) {
             // Deliberately not fatal: the process stays up with its databases
             // loaded and is ready for the next request immediately.
-            cout << "ERROR: This scramble is too deep to solve within "
-                 << (int)timeLimitSeconds << "s. Try a shallower scramble." << endl;
+            if (request->cancelled) cout << "ERROR: Cancelled" << endl;
+            else cout << "ERROR: This scramble is too deep to solve within "
+                      << (int)timeLimitSeconds << "s. Try a shallower scramble." << endl;
             cout.flush();
         } catch (const exception &e) {
             cout << "ERROR: " << e.what() << endl;

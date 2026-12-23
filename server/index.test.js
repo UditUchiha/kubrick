@@ -32,10 +32,10 @@ test('a missing solver binary answers 503 instead of hanging', async (t) => {
   assert.strictEqual(res.status, 503);
 });
 
-test('a cancelled request leaves the queue', async (t) => {
-  // Stands in for solver_api: gets ready, then never answers.
+test('a cancelled request leaves the queue, or stops its running search', async (t) => {
+  // Stands in for solver_api: gets ready, then answers only a CANCEL.
   const fake = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kubrick-')), 'solver.js');
-  fs.writeFileSync(fake, "console.error('READY'); process.stdin.resume();");
+  fs.writeFileSync(fake, "console.error('READY'); process.stdin.on('data', (d) => String(d).includes('CANCEL') && console.log('ERROR: Cancelled'));");
   t.after(() => fs.rmSync(path.dirname(fake), { recursive: true }));
   const { solve, until } = await startServer(t, 3492, { SOLVER_PATH: process.execPath, CORNER_DB_PATH: fake });
   await until((h) => h?.solverReady);
@@ -49,4 +49,5 @@ test('a cancelled request leaves the queue', async (t) => {
   queued.abort();
   await until((h) => h?.queueDepth === 0);
   running.abort();
+  await until((h) => h?.busy === false);
 });

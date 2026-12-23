@@ -198,11 +198,16 @@ function sendToSolver(cubeState, res) {
 
     const job = { cubeState, resolve, reject, reqId };
     queue.push(job);
-    // A visitor who cancels or leaves gives up their place in the queue.
-    // shortcut: a solve already running still finishes; stopping it needs a cancel command in solver_api.
+    // A visitor who cancels or leaves gives up their place in the queue, or
+    // stops their search if it is already running. The solver answers a
+    // cancelled search with an ERROR line, which moves the queue on.
     res.on('close', () => {
       const at = queue.indexOf(job);
       if (at >= 0) queue.splice(at, 1);
+      else if (pendingRequest?.reqId === reqId && solverProcess) {
+        log(`[req #${reqId}] Client left - cancelling the search`);
+        solverProcess.stdin.write('CANCEL\n');
+      }
     });
     drainQueue();
   });
