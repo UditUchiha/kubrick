@@ -145,15 +145,30 @@ Each face has a fixed orientation inside the 54-char state. The scanners show th
 
 Uploaded photos are downscaled to 1600 px on the long side before sampling: iOS Safari caps a canvas at ~16.7 MP and draws larger photos blank. Several photos picked at once are matched to faces by centre colour over all of them together (`matchPhotosToFaces`).
 
+Backend tests (missing solver binary, cancelled requests): `cd server && npm test`.
+
 Self-check for the scan logic: `cd web && npx --yes tsx scripts/scan-selfcheck.ts`.
 
-### Theming (ui/instrument-panel branch)
+### CI
 
-The page is one instrument enclosure: enamel (light) or graphite (dark) ground, `.bezel` panels, thin `.rule-b` rules, `.key` buttons (`.key-primary` is an ink fill, `.key-down` a pressed key), Space Mono (`.mono`) for readouts, keys and headings, Space Grotesk for copy. Both fonts load through `next/font` in `web/src/app/layout.tsx`. The six sticker colours (`.colorbar`) are the only chroma; there is no accent colour, so do not reintroduce indigo, gradients, glass or all-caps labels.
+`.github/workflows/ci.yml` runs on every push: web (lint, tests, scan and 2x2 self-checks, build), server tests, and the C++ build with `test_two_phase`.
+
+### Search Lab (`/learn`)
+
+`LearnLab` shows either the `GuidedLesson` (default for new visitors) or the full `SearchLab`; the choice is saved in `localStorage['lab-view']`, and a `?scramble=` link always opens the lab. Lesson steps live in `lib/searchLabLesson.ts` and point at real recorded events; read numbers off the trace, never hard-code them. `LabCube` is the 3D cube beside the tree: `lib/cubeWalk.ts` works out the turns between two tree positions and jumps when they are more than four apart.
+
+### Theming
+
+Graph paper: a cool white ground, white `.bezel` sheets, navy ink and a blue grid (`.cube-grid`); dark mode is chalk on navy. Every 3D cube sits on a black `.cube-stage` in both modes. `.key` buttons (`.key-primary` is an ink fill, `.key-down` a pressed key), Geist Mono (`.mono`) for readouts and notation, Geist for everything else, both loaded through `next/font/local` in `web/src/app/layout.tsx`. The only other colours are the six stickers and the Search Lab's path/cutoff pair (`--lab-path`, `--lab-cut`).
 
 Light/dark via a `dark` class on `<html>`, set before first paint by the inline script in `layout.tsx` (saved choice in `localStorage.theme`, else the OS setting) and flipped by `ThemeToggle`. Tokens live in `web/src/app/globals.css`.
 - `slate-*` is still remapped to CSS variables and **reversed in light mode**, which is what keeps the scanners' neutral classes adapting. Use `fg` (`text-fg`, `border-fg/10`) for "foreground" and `var(--muted)` for secondary text; keep `text-white` only on video and photo overlays.
 - Pale accent text needs a light pair: `text-red-600 dark:text-red-400`.
+- `public/sw.js` may serve only `/_next/static/` cache-first. Anything else served from cache first (such as Next's prefetch payloads) mixes two deploys on one page and crashes it.
 - The cube net and 3D cube keep their black body in both themes, as a real cube does.
 
-3D on this branch: the landing page is `CubeStage` ("cube is the page", branch `ui/cube-is-the-page`): one full-bleed cube that scrambles itself on load, takes face turns and orbit, and solves itself in place with the in-browser two-phase worker behind one Solve/Scramble button, the executing notation read out underneath. Canvas placement is `.stage-canvas` in `globals.css` (square across the middle in portrait, right of the headline in landscape). The solve page's right panel is a live `RubiksCube3D` that paints on click (`onStickerClick`) and turns a layer when a sticker is dragged (`onFaceTurn`, resolved in `web/src/lib/faceTurn.ts`). Orbit is the component's own turntable drag, not OrbitControls. All honour `prefers-reduced-motion` via `useReducedMotion`.
+3D: `CubeStage` is the landing page's demo panel (face turns, orbit, move pad, solve in place with the in-browser two-phase worker). The solve page's right panel is a live `RubiksCube3D` that paints on click (`onStickerClick`) and turns a layer when a sticker is dragged (`onFaceTurn`, resolved in `web/src/lib/faceTurn.ts`), on both cube sizes. Orbit is the component's own turntable drag, not OrbitControls.
+- The canvas uses `frameloop="demand"`: anything that moves the cube outside a React render must call `invalidate()`, or the change will not be drawn.
+- Cubies stay mounted; a turn rotates the pivots of its layer directly in `useFrame`. Do not move cubies between groups per move.
+- `flat` (no tone mapping) plus mostly ambient light keeps stickers the same colour as the 2D net.
+- Turns always animate, even under `prefers-reduced-motion`: they only run when the user asks for one, and they are the content. Page scrolling honours the setting via `useReducedMotion`.
