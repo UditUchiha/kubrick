@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { CubeState, Color, COLOR_HEX, COLOR_NAMES, FACE_NAMES } from '@/lib/cubeState';
 import { sampleRegionRGB, assignFaceColors, buildReferences, classifyColor, RGB } from '@/lib/colorClassifier';
-import { FACE_ORIENTATION, Overrides, ScanResult, dropFace, finishScan } from '@/lib/scan';
+import { FACE_ORIENTATION, Overrides, ScanResult, dropFace, finishScan, shownColors } from '@/lib/scan';
 import FaceColorGrid from './FaceColorGrid';
 import clsx from 'clsx';
 
@@ -334,8 +334,8 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
   }
 
   function cycleCell(cellIdx: number) {
-    if (!preview || cellIdx === 4) return;
-    const next = [...preview.colors] as Color[];
+    if (!preview || !previewColors || cellIdx === 4) return;
+    const next = [...previewColors];
     next[cellIdx] = ((next[cellIdx] + 1) % 6) as Color;
     setPreview({ ...preview, colors: next });
     setOverrides((o) => ({ ...o, [face * 9 + cellIdx]: next[cellIdx] }));
@@ -366,6 +366,7 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
   }
 
   const isLastFace = scanned.every((f, i) => i === faceIdx || f);
+  const previewColors = preview && shownColors(scanned.map((f, i) => (i === faceIdx ? preview : f)), faceIdx, overrides);
 
   if (cameraError) {
     return (
@@ -445,10 +446,10 @@ export default function WebcamScanner({ onComplete, onCancel }: Props) {
         </p>
       </div>
 
-      {preview && (
+      {previewColors && (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-slate-400 text-center">Tap a cell to correct it</p>
-          <FaceColorGrid colors={preview.colors} onCycle={cycleCell} />
+          <FaceColorGrid colors={previewColors} onCycle={cycleCell} />
         </div>
       )}
 

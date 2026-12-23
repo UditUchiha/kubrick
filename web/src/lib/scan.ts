@@ -51,6 +51,19 @@ export function dropFace(overrides: Overrides, face: number): Overrides {
   return next;
 }
 
+export interface ScannedFace { samples: RGB[]; colors: Color[] }
+
+/*
+ * The colours to show for one face. Once all six are in, these are the ones
+ * finishScan checks, not the face's own guess: the two can differ, and a wrong
+ * sticker the user cannot see is one they cannot correct.
+ */
+export function shownColors(faces: (ScannedFace | null)[], face: number, overrides: Overrides): Color[] {
+  return faces.every((f) => f)
+    ? assignCubeColors(faces.flatMap((f) => f!.samples), overrides).slice(face * 9, face * 9 + 9)
+    : faces[face]!.colors;
+}
+
 function rotateFaceCW(state: CubeState, face: number): CubeState {
   const out = state.slice();
   for (let r = 0; r < 3; r++)
@@ -93,9 +106,7 @@ export interface ScanResult {
 export function finishScan(samples: RGB[], overrides: Overrides): ScanResult {
   // Classify all 54 at once: only with the whole cube in hand does the exact
   // nine-per-colour quota apply, and that is what separates red from orange.
-  const state = assignCubeColors(samples) as CubeState;
-  Object.entries(overrides).forEach(([i, c]) => { state[Number(i)] = c; });
-  for (let f = 0; f < 6; f++) state[f * 9 + 4] = f as Color;
+  const state: CubeState = assignCubeColors(samples, overrides);
 
   const { valid, errors } = validate(state);
   if (valid) return { state, errors: [], notes: [] };

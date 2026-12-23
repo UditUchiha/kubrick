@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect } from 'react';
 import { CubeState, Color, COLOR_HEX, COLOR_NAMES, FACE_NAMES } from '@/lib/cubeState';
 import { sampleRegionRGB, assignFaceColors, buildReferences, RGB } from '@/lib/colorClassifier';
-import { FACE_ORIENTATION, Overrides, ScanResult, dropFace, finishScan, matchPhotosToFaces } from '@/lib/scan';
+import { FACE_ORIENTATION, Overrides, ScanResult, dropFace, finishScan, matchPhotosToFaces, shownColors } from '@/lib/scan';
 import FaceColorGrid from './FaceColorGrid';
 import clsx from 'clsx';
 
@@ -239,8 +239,8 @@ export default function ImageUpload({ onComplete }: Props) {
 
   function cycleCell(cellIdx: number) {
     const f = faces[activeFace];
-    if (cellIdx === 4 || !f) return;
-    const colors = [...f.colors] as Color[];
+    if (cellIdx === 4 || !f || !currentColors) return;
+    const colors = [...currentColors];
     colors[cellIdx] = ((colors[cellIdx] + 1) % 6) as Color;
     const next = [...faces];
     next[activeFace] = { ...f, colors };
@@ -258,6 +258,7 @@ export default function ImageUpload({ onComplete }: Props) {
 
   const allUploaded = faces.every((f) => f !== null);
   const currentFace = faces[activeFace];
+  const currentColors = currentFace && shownColors(faces, activeFace, overrides);
   const orientation = FACE_ORIENTATION[activeFace];
 
   return (
@@ -400,10 +401,10 @@ export default function ImageUpload({ onComplete }: Props) {
       )}
       {matchNote && <p className="text-xs text-fg" role="status">{matchNote}</p>}
 
-      {currentFace && (
+      {currentColors && (
         <div className="flex flex-col gap-2">
           <p className="text-xs text-slate-400">Detected colours (tap to correct):</p>
-          <FaceColorGrid colors={currentFace.colors} onCycle={cycleCell} />
+          <FaceColorGrid colors={currentColors} onCycle={cycleCell} />
         </div>
       )}
 
