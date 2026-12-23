@@ -94,7 +94,8 @@ export function defaultCosts([r, g, b]: RGB): number[] {
 function assignUnderQuota(
   samples: RGB[],
   references: [number, number, number][],
-  perColor: number[]
+  perColor: number[],
+  known: Record<number, Color> = {}
 ): Color[] {
   const n = samples.length;
   const hsv = samples.map(([r, g, b]) => rgbToHsv(r, g, b));
@@ -108,8 +109,11 @@ function assignUnderQuota(
 
   const remaining = [...perColor];
   const result = new Array<Color>(n).fill(0);
+  // Known stickers use up their share of the quota before anything is guessed.
+  for (const [i, c] of Object.entries(known)) { result[Number(i)] = c; remaining[c]--; }
 
   for (const i of order) {
+    if (i in known) continue;
     let best: Color = 0;
     let bestCost = Infinity;
     for (let c = 0; c < 6; c++) {
@@ -160,18 +164,20 @@ export function assignFaceColors(
 /*
  * Final pass over all 54 samples at once, in face order U L F R B D. This is
  * the one that matters: with the whole cube in hand the exact nine-per-colour
- * quota applies, which is what reliably separates red from orange.
+ * quota applies, which is what reliably separates red from orange. `overrides`
+ * are the user's corrections: they also free the colour they replace, so fixing
+ * one sticker of a swapped pair fixes the other.
  */
-export function assignCubeColors(samples: RGB[]): Color[] {
+export function assignCubeColors(samples: RGB[], overrides: Record<number, Color> = {}): Color[] {
   if (samples.length !== 54) throw new Error('assignCubeColors expects 54 samples');
 
   const centres: (RGB | null)[] = [];
   for (let face = 0; face < 6; face++) centres[face] = samples[face * 9 + 4];
   const references = buildReferences(centres);
 
-  const result = assignUnderQuota(samples, references, [9, 9, 9, 9, 9, 9]);
-  for (let face = 0; face < 6; face++) result[face * 9 + 4] = face as Color;
-  return result;
+  const known = { ...overrides };
+  for (let face = 0; face < 6; face++) known[face * 9 + 4] = face as Color;
+  return assignUnderQuota(samples, references, [9, 9, 9, 9, 9, 9], known);
 }
 
 /*
