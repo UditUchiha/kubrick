@@ -30,7 +30,7 @@ Each feature branch is deployable on its own. None of them merges into another; 
 | `feature/camera-scan` | `cpp` | Scan fixes, rotated-face auto-fix, live webcam preview, multi-photo upload. Already merged into `cpp`, so every branch has it |
 | `full` | `ui-threejs` | Everything above, plus a four-solver picker: Instant (cubejs), Fast (C++ two-phase), Optimal (IDA*), Beginner |
 
-**Render should build from `full`.** Its backend only adds to the API (`mode`, `stats`), so it serves every frontend variant, and every variant's Optimal mode gets the threaded solver.
+**Render builds from `main`,** which has had everything in `full` since pull request #9. That backend only adds to the API (`mode`, `stats`), so it serves every frontend variant, and every variant's Optimal mode gets the threaded solver.
 
 After merging a fix up the stack, merge `ui-threejs` into `full` too.
 
@@ -50,7 +50,7 @@ git checkout ui-threejs && git merge js
 
 ## Shipping a branch to production
 
-Production deploys from `main`. Every other pushed branch also gets a Vercel preview build.
+Production deploys from `main`: a push there updates the site on Vercel and the backend on Render. Render skips pushes that only change `web/`. Every other pushed branch also gets a Vercel preview build.
 
 - **Try it:** push the branch and open its Vercel preview URL. Previews need `NEXT_PUBLIC_SOLVER_API_URL` set for the Preview environment, or Optimal mode has no backend.
 - **Ship it quickly:** in Vercel, open that branch's deployment and choose *Promote to Production*. Nothing changes in git, so the next push to `main` replaces it.
