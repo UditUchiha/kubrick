@@ -61,14 +61,36 @@ function startSolver() {
       stdoutBuffer = stdoutBuffer.slice(newlineIdx + 1);
       if (!line) continue;
 
+      // Keep the bounded trace on its request and out of the logs.
+      if (line.startsWith('TRACE:')) {
+        if (pendingRequest) {
+          try {
+            pendingRequest.trace = JSON.parse(line.slice('TRACE:'.length));
+          } catch {
+            log('[WARNING] Unparseable solver trace');
+          }
+        }
+        continue;
+      }
       log(`[solver stdout] ${line}`);
 
+      // STATS: precedes the answer for the same request; only SOLUTION: or
+      // ERROR: ends it.
+      if (pendingRequest && line.startsWith('STATS:')) {
+        try {
+          pendingRequest.stats = JSON.parse(line.slice('STATS:'.length));
+        } catch {
+          log(`[WARNING] Unparseable solver stats: ${line}`);
+        }
+        continue;
+      }
+
       if (pendingRequest) {
-        const { resolve, timer, reqId } = pendingRequest;
+        const { resolve, timer, reqId, stats, trace } = pendingRequest;
         clearTimeout(timer);
         pendingRequest = null;
         log(`[req #${reqId}] Got response from solver`);
-        resolve(line);
+        resolve({ line, stats: stats || null, trace });
         drainQueue();
       } else {
         log(`[WARNING] Solver output with no pending request: ${line}`);
@@ -102,6 +124,13 @@ function startSolver() {
 
   solverProcess.on('error', (err) => {
     log(`[ERROR] Failed to start solver: ${err.message}`);
+    // Never spawned, so no exit event follows. A missing binary is not
+    // transient: answer the waiting requests instead of leaving them hanging.
+    if (solverProcess && !solverProcess.pid) {
+      solverProcess = null;
+      restartAttempts = Number.MAX_SAFE_INTEGER;
+      failQueue(new Error('Solver is unavailable'));
+    }
   });
 
   solverProcess.on('exit', (code, signal) => {
@@ -154,7 +183,7 @@ function drainQueue() {
   log(`[req #${reqId}] Sent to solver stdin (queue depth now ${queue.length})`);
 }
 
-function sendToSolver(cubeState) {
+function sendToSolver(cubeState, res) {
   return new Promise((resolve, reject) => {
     const reqId = ++requestCount;
     log(`[req #${reqId}] cubeState=${cubeState} (ready=${solverReady}, queued=${queue.length})`);
@@ -167,7 +196,19 @@ function sendToSolver(cubeState) {
       return reject(new Error('Solver is busy - too many requests queued'));
     }
 
-    queue.push({ cubeState, resolve, reject, reqId });
+    const job = { cubeState, resolve, reject, reqId };
+    queue.push(job);
+    // A visitor who cancels or leaves gives up their place in the queue, or
+    // stops their search if it is already running. The solver answers a
+    // cancelled search with an ERROR line, which moves the queue on.
+    res.on('close', () => {
+      const at = queue.indexOf(job);
+      if (at >= 0) queue.splice(at, 1);
+      else if (pendingRequest?.reqId === reqId && solverProcess) {
+        log(`[req #${reqId}] Client left - cancelling the search`);
+        solverProcess.stdin.write('CANCEL\n');
+      }
+    });
     drainQueue();
   });
 }
@@ -182,8 +223,17 @@ app.get('/health', (_req, res) => {
 });
 
 app.post('/api/solve', async (req, res) => {
-  const { cubeState } = req.body || {};
-  log(`POST /api/solve - cubeState=${cubeState}`);
+  // mode: "optimal" (default, Korf IDA*) or "fast" (two-phase, ~22 moves, any depth).
+  const { cubeState, mode = 'optimal', trace: traced = false } = req.body || {};
+  log(`POST /api/solve - mode=${mode} cubeState=${cubeState}`);
+
+  if (mode !== 'optimal' && mode !== 'fast') {
+    return res.status(400).json({ success: false, error: 'mode must be "optimal" or "fast"' });
+  }
+
+  if (typeof traced !== 'boolean' || (traced && mode !== 'optimal')) {
+    return res.status(400).json({ success: false, error: 'Trace is only available for the shortest-solution solver' });
+  }
 
   if (!cubeState || typeof cubeState !== 'string') {
     return res.status(400).json({ success: false, error: 'Missing cubeState field' });
@@ -197,19 +247,20 @@ app.post('/api/solve', async (req, res) => {
 
   try {
     const start = Date.now();
-    const line = await sendToSolver(cubeState.toUpperCase());
+    const prefix = traced ? 'TRACE ' : mode === 'fast' ? 'FAST ' : 'OPTIMAL ';
+    const { line, stats, trace } = await sendToSolver(prefix + cubeState.toUpperCase(), res);
     const elapsed = Date.now() - start;
 
     if (line.startsWith('ERROR:')) {
       const message = line.slice('ERROR:'.length).trim();
       log(`Solve failed (${elapsed}ms): ${message}`);
-      return res.status(400).json({ success: false, error: message });
+      return res.status(400).json({ success: false, error: message, stats, ...(traced && { trace: trace ?? null }) });
     }
 
     const solutionStr = line.startsWith('SOLUTION:') ? line.slice('SOLUTION:'.length).trim() : line.trim();
     const moves = solutionStr ? solutionStr.split(/\s+/).filter(Boolean) : [];
     log(`Solved in ${elapsed}ms - ${moves.length} moves: ${solutionStr}`);
-    res.json({ success: true, moves, moveCount: moves.length, elapsedMs: elapsed });
+    res.json({ success: true, moves, moveCount: moves.length, elapsedMs: elapsed, stats, ...(traced && { trace: trace ?? null }) });
   } catch (err) {
     log(`Solve error: ${err.message}`);
     const status =
@@ -224,7 +275,7 @@ app.post('/api/solve', async (req, res) => {
 startSolver();
 
 const server = app.listen(PORT, () => {
-  log(`Rubik's Cube Solver API listening on port ${PORT}`);
+  log(`Kubrick API listening on port ${PORT}`);
   log(`  Solver time limit: ${SOLVER_TIME_LIMIT}s, backstop timeout: ${TIMEOUT_MS}ms, max queue: ${MAX_QUEUE}`);
 });
 
