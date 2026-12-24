@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  CubeState, Color, applyMove, createSolvedState, deserialize, generateScramble,
+  CORNERS, CubeState, Color, applyMove, createSolvedState, deserialize, generateScramble,
   isSolved, parseAlgorithm, serialize, validate,
 } from './cubeState';
 
@@ -67,6 +67,16 @@ describe('validate', () => {
     const [u, f, r] = UFR.map((i) => s[i]);
     [s[UFR[0]], s[UFR[1]], s[UFR[2]]] = [f, r, u];
     expect(validate(s).valid).toBe(false);
+  });
+
+  it('rejects a mirror-image corner, whichever two of its stickers are swapped', () => {
+    for (const start of [createSolvedState(), generateScramble(20).state]) {
+      for (const [a, b, c] of CORNERS) {
+        for (const pair of [[a, b], [b, c], [a, c]] as [number, number][]) {
+          expect(validate(swap(start, [pair])).errors.join()).toMatch(/wrong way round/);
+        }
+      }
+    }
   });
 
   it('rejects two swapped edges (parity)', () => {
