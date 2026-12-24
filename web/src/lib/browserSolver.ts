@@ -120,17 +120,19 @@ export class BrowserSolver {
       }
     };
 
-    // A worker that dies takes its tables with it, so drop it and let the next
-    // call build a fresh one rather than hanging forever on a dead handle.
-    this.worker.onerror = () => {
-      this.failAll(new Error('Solver worker crashed'));
-      this.worker?.terminate();
-      this.worker = null;
-      this.setStatus('idle');
-    };
+    this.worker.onerror = () => this.dropWorker(new Error('Solver worker crashed'));
 
     const request: WorkerRequest = { type: 'init' };
     this.worker.postMessage(request);
+  }
+
+  // A worker that is dead or stuck takes its tables with it, so drop it and let
+  // the next call build a fresh one rather than waiting forever on this one.
+  private dropWorker(error: Error) {
+    this.failAll(error);
+    this.worker?.terminate();
+    this.worker = null;
+    this.setStatus('idle');
   }
 
   private failAll(error: Error) {
@@ -163,8 +165,13 @@ export class BrowserSolver {
 
     return new Promise<SolveResult>((resolve, reject) => {
       const timer = setTimeout(() => {
+        const error = new Error('Solver timed out');
         this.pending.delete(id);
-        reject(new Error('Solver timed out'));
+        reject(error);
+        // A running search cannot be interrupted, and later solves would queue
+        // behind it. While tables are still building, keep the worker: on a slow
+        // device a restart each time would mean they never finish.
+        if (this.status === 'ready') this.dropWorker(error);
       }, timeoutMs);
 
       this.pending.set(id, { resolve, reject, timer });
