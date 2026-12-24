@@ -61,7 +61,7 @@ All solvers are header-only templates parameterized on `<T, H>` (cube representa
 
 ### Cube Validation (Model/CubeValidation.h)
 
-`isCubeSolvable(cube, error)` checks the three laws that decide reachability: corner twists sum to 0 mod 3, edge flips sum to 0 mod 2, and corner/edge permutation parity match. Call it before solving — IDA* cannot fail fast on an unsolvable cube, it searches to the God's-number bound first.
+`isCubeSolvable(cube, error)` checks the three laws that decide reachability: corner twists sum to 0 mod 3, edge flips sum to 0 mod 2, and corner/edge permutation parity match. It also rejects a mirror-image corner (right three colours, wrong order round the corner), which passes all three laws but which no turn can produce. Call it before solving — IDA* cannot fail fast on an unsolvable cube, it searches to the God's-number bound first.
 
 Two subtleties, both documented in the header and mirrored in `web/src/lib/cubeState.ts`:
 - `getCornerIndex()` numbers corners by colour bits, which orders UBL before UBR, so ids must be mapped back to home slots or the solved cube reads as one transposition from identity.

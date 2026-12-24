@@ -19,15 +19,27 @@ int main(int argc, char *argv[]) {
     RubiksCubeBitboard solved;
     assert(TwoPhaseSolver<RubiksCubeBitboard>(solved).solve(5).empty());
 
-    // One flipped edge (UF stickers swapped) is unsolvable -> must throw, not search.
+    // Unsolvable cubes must throw, not search.
+    auto rejects = [](const RubiksCubeBitboard &cube) {
+        try { TwoPhaseSolver<RubiksCubeBitboard>(cube).solve(5); }
+        catch (const SolverTimeout &) { return false; }
+        catch (const runtime_error &) { return true; }
+        return false;
+    };
+    // One flipped edge (UF stickers swapped).
     RubiksCubeBitboard flipped;
     flipped.setColor(RubiksCube::FACE::UP, 2, 1, RubiksCube::COLOR::RED);
     flipped.setColor(RubiksCube::FACE::FRONT, 0, 1, RubiksCube::COLOR::WHITE);
-    bool threw = false;
-    try { TwoPhaseSolver<RubiksCubeBitboard>(flipped).solve(5); }
-    catch (const SolverTimeout &) { assert(!"flipped edge should be rejected, not time out"); }
-    catch (const runtime_error &) { threw = true; }
-    assert(threw);
+    assert(rejects(flipped));
+    // Mirror-image corners (side stickers swapped): UFR, a right-handed slot, and UFL, a left-handed one.
+    RubiksCubeBitboard mirroredUFR;
+    mirroredUFR.setColor(RubiksCube::FACE::FRONT, 0, 2, RubiksCube::COLOR::BLUE);
+    mirroredUFR.setColor(RubiksCube::FACE::RIGHT, 0, 0, RubiksCube::COLOR::RED);
+    assert(rejects(mirroredUFR));
+    RubiksCubeBitboard mirroredUFL;
+    mirroredUFL.setColor(RubiksCube::FACE::FRONT, 0, 0, RubiksCube::COLOR::GREEN);
+    mirroredUFL.setColor(RubiksCube::FACE::LEFT, 0, 2, RubiksCube::COLOR::RED);
+    assert(rejects(mirroredUFL));
 
     mt19937 rng(20261020);
     uniform_int_distribution<int> pickMove(0, 17), pickDepth(20, 25);

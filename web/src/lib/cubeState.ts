@@ -130,6 +130,19 @@ function getCornerTwist(state: CubeState, ci: number): number {
 }
 
 /*
+ * True when a corner has the right three colours in the wrong order, which no
+ * real piece does. Going round from the white/yellow sticker, in the direction
+ * twists are counted, red/orange comes next if the piece's home slot is
+ * right-handed and blue/green if it is left-handed. Turning never changes that.
+ * Mirrors isMirroredCorner in Model/CubeValidation.h.
+ */
+function isMirroredCorner(state: CubeState, ci: number, home: number, twist: number): boolean {
+  const k = (twist + 1) % 3;
+  const next = state[CORNERS[ci][CORNER_CHIRALITY[ci] > 0 ? k : (3 - k) % 3]];
+  return (next === 2 || next === 4) !== CORNER_CHIRALITY[home] > 0;
+}
+
+/*
  * Flip of the edge sitting in slot `ei`: 0 when its reference sticker faces the
  * slot's reference facelet. For an edge carrying white or yellow the reference
  * sticker is that one; for the four equatorial edges it is red or orange.
@@ -191,6 +204,9 @@ function checkCubeLaws(state: CubeState): string[] {
     }
     if (cSeen.has(home)) {
       return [`Two corners have the same colours (see ${CORNER_NAMES[i]})`];
+    }
+    if (isMirroredCorner(state, i, home, twist)) {
+      return [`The ${CORNER_NAMES[i]} corner has its colours the wrong way round - swap two of its stickers`];
     }
     cSeen.add(home);
     cPerm.push(home);

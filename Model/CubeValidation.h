@@ -64,6 +64,19 @@ inline int correctedCornerTwist(uint8_t slot, uint8_t orientation) {
     return CORNER_CHIRALITY[slot] > 0 ? orientation : (3 - orientation) % 3;
 }
 
+/*
+ * True when a corner has the right three colours in the wrong order, which no
+ * real piece does. Going round from the white/yellow sticker, in the direction
+ * twists are counted, red/orange comes next if the piece's home slot is
+ * right-handed and blue/green if it is left-handed. Turning never changes that.
+ * Mirrors isMirroredCorner in web/src/lib/cubeState.ts.
+ */
+inline bool isMirroredCorner(const RubiksCube &cube, uint8_t slot, uint8_t home, int twist) {
+    // The mapping between twist and facelet position is its own inverse.
+    const char next = cube.getCornerColorString(slot)[correctedCornerTwist(slot, (twist + 1) % 3)];
+    return (next == 'R' || next == 'O') != (CORNER_CHIRALITY[home] > 0);
+}
+
 inline bool isCubeSolvable(const RubiksCube &cube, std::string &error) {
     // ---- Corners: identity, completeness, twist ----
     int cornerSeen[8] = {0};
@@ -86,7 +99,14 @@ inline bool isCubeSolvable(const RubiksCube &cube, std::string &error) {
             return false;
         }
         cornerPerm[i] = CORNER_ID_TO_HOME_SLOT[id];
-        twistSum += correctedCornerTwist(i, ori);
+        const int twist = correctedCornerTwist(i, ori);
+        if (isMirroredCorner(cube, i, cornerPerm[i], twist)) {
+            error = "Corner piece " + std::to_string(i + 1) +
+                    " (" + cube.getCornerColorString(i) +
+                    ") has its colours the wrong way round - swap two of its stickers.";
+            return false;
+        }
+        twistSum += twist;
     }
 
     if (twistSum % 3 != 0) {
