@@ -19,7 +19,3 @@ A Rubik's Cube solver: scan or paint your cube, get the solution animated in 3D.
 - **Web app** (`web/`): Next.js, Three.js, deployed on Vercel. The backend runs on Render.
 
 See [BRANCHES.md](BRANCHES.md) for the deployable variants (`cpp`, `js`, `ui-threejs`, `full`) and [CLAUDE.md](CLAUDE.md) for build commands.
-
-## Acknowledgements
-
-The cube representations, basic DFS/BFS/IDDFS solvers and corner pattern database started from [LakshyaMittal3301/rubiks-cube-solver](https://github.com/LakshyaMittal3301/rubiks-cube-solver) by Lakshya Mittal and Shubham Patil.
