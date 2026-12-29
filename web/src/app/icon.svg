@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- A cube face whose lit stickers spell K. On a 16-unit grid, so it stays sharp at 16px. -->
+  <rect width="32" height="32" rx="5" fill="#0b0b10"/>
+  <rect x="2" y="2" width="8" height="8" rx="1.5" fill="#fff"/>
+  <rect x="12" y="2" width="8" height="8" rx="1.5" fill="#24262f"/>
+  <rect x="22" y="2" width="8" height="8" rx="1.5" fill="#3264ff"/>
+  <rect x="2" y="12" width="8" height="8" rx="1.5" fill="#fff"/>
+  <rect x="12" y="12" width="8" height="8" rx="1.5" fill="#ff3232"/>
+  <rect x="22" y="12" width="8" height="8" rx="1.5" fill="#24262f"/>
+  <rect x="2" y="22" width="8" height="8" rx="1.5" fill="#fff"/>
+  <rect x="12" y="22" width="8" height="8" rx="1.5" fill="#24262f"/>
+  <rect x="22" y="22" width="8" height="8" rx="1.5" fill="#ffe500"/>
+</svg>
