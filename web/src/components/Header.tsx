@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import ThemeToggle from '@/components/ThemeToggle';
@@ -17,7 +18,7 @@ export default function Header() {
     <header className="site-header">
       <div className="site-header-inner page-width">
         <Link href="/" className="brand">
-          <span className="brand-mark" aria-hidden><i /><i /><i /><i /></span>
+          <Image src="/icon.svg" alt="" width={24} height={24} priority />
           Kubrick
         </Link>
         <nav className="site-nav" aria-label="Main navigation">

@@ -6,7 +6,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: "Kubrick — Rubik's Cube Solver",
   description: "Solve any Rubik's Cube in milliseconds, right in your browser.",
-  icons: { apple: '/icon-192.png' },
+  icons: { icon: { url: '/icon.svg', type: 'image/svg+xml', sizes: 'any' }, apple: '/icon-192.png' },
 };
 
 export const viewport: Viewport = {
